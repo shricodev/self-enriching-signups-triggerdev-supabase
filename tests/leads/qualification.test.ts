@@ -126,13 +126,29 @@ describe("buildQualification", () => {
     expect(result.classificationReasons[0]).toContain("own pages");
   });
 
-  it("needs review when the model reports conflicting evidence", () => {
+  it("needs review when the model reports a material conflict", () => {
     const result = buildQualification(
-      qualificationExtraction({ conflicts: ["Profile says 12 employees, directory says 400."] }),
+      qualificationExtraction({
+        conflicts: [{ description: "Profile says 12 employees, directory says 400.", material: true }],
+      }),
       context(),
     );
     expect(result.classification).toBe("needs_review");
-    expect(result.conflicts).toHaveLength(1);
+    expect(result.conflicts).toEqual(["Profile says 12 employees, directory says 400."]);
+    expect(result.caveats).toEqual([]);
+  });
+
+  it("keeps a minor discrepancy as a caveat without changing the classification", () => {
+    const clean = buildQualification(qualificationExtraction(), context());
+    const result = buildQualification(
+      qualificationExtraction({
+        conflicts: [{ description: "Headcount estimates differ: 51-200 and about 80.", material: false }],
+      }),
+      context(),
+    );
+    expect(result.classification).toBe(clean.classification);
+    expect(result.conflicts).toEqual([]);
+    expect(result.caveats).toEqual(["Headcount estimates differ: 51-200 and about 80."]);
   });
 
   it("classifies partial research without ever calling it hot", () => {

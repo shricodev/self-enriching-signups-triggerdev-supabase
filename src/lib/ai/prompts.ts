@@ -200,7 +200,10 @@ Score each of the four criteria from 0 to 100, where 100 is a perfect match and 
 - Do not assume the person can approve a purchase unless a finding shows it. A title alone suggests influence, not authority.
 
 buyingSignals: concrete reasons this company might need the product now. "observed" when a finding states it, "inferred" when you are concluding it. Leave the list empty rather than stretching.
-conflicts: list places where findings contradict each other or contradict the signup (for example the person names one employer and their profile shows another). Empty when there are none.
+conflicts: places where findings contradict each other or contradict the signup. Empty when there are none. Mark each one:
+- material: true when the two readings can't both be right and which one is right changes who this lead is or how a criterion scores. Examples: the form names one employer and the profile shows another; one source says 30 employees and another says 5,000.
+- material: false for a discrepancy that doesn't change the picture. Examples: two headcount estimates in neighbouring ranges; slightly different job titles for the same role.
+A poor fit is not a conflict. A person whose role doesn't match the use case they described gets a low role score, and nothing here.
 reasoning: two or three sentences a salesperson can read in ten seconds.
 recommendedNextStep: one specific, proportionate action for the sales team. Suggest a human follow-up, never an automated message.
 

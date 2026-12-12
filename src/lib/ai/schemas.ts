@@ -312,7 +312,12 @@ export const qualificationExtractionSchema = z.object({
       supportingFindings: z.array(findingKeySchema),
     }),
   ),
-  conflicts: z.array(z.string()).describe("Places where findings contradict each other or the signup"),
+  conflicts: z.array(
+    z.object({
+      description: z.string(),
+      material: z.boolean().describe("true only if the contradiction changes who this lead is or how a criterion scores"),
+    }),
+  ),
   recommendedNextStep: z.string(),
 });
 export type QualificationExtraction = z.infer<typeof qualificationExtractionSchema>;
@@ -355,7 +360,10 @@ export const qualificationSchema = z.object({
       evidence: z.array(evidenceSchema),
     }),
   ),
+  // contradictions that put the lead in needs_review
   conflicts: z.array(z.string()),
+  // smaller discrepancies worth a look. Results stored before this existed have none.
+  caveats: z.array(z.string()).default([]),
   recommendedNextStep: z.string(),
 });
 export type Qualification = z.infer<typeof qualificationSchema>;

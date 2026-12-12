@@ -289,6 +289,17 @@ export function QualificationSection({ qualification }: { qualification: Qualifi
             </ul>
           </div>
         ) : null}
+
+        {qualification.caveats.length > 0 ? (
+          <div>
+            <h3 className="text-sm font-medium">Worth checking</h3>
+            <ul className="mt-1 grid list-disc gap-1 pl-4 text-sm text-muted-foreground">
+              {qualification.caveats.map((caveat) => (
+                <li key={caveat}>{caveat}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </div>
     </Section>
   );

@@ -179,11 +179,17 @@ export function buildQualification(extraction: QualificationExtraction, context:
     (key) => resolved[key].score !== null && resolved[key].evidence.some((item) => item.party === "third"),
   );
 
+  // only a contradiction that matters sends a lead to review. The first real
+  // runs listed things like two headcount estimates in neighbouring ranges,
+  // which made every lead a needs_review.
+  const conflicts = extraction.conflicts.filter((conflict) => conflict.material).map((conflict) => conflict.description);
+  const caveats = extraction.conflicts.filter((conflict) => !conflict.material).map((conflict) => conflict.description);
+
   const { classification, reasons } = classifyLead({
     score: fit.score,
     coverage: fit.coverage,
     confidence,
-    hasConflicts: extraction.conflicts.length > 0,
+    hasConflicts: conflicts.length > 0,
     isPartial: context.isPartial,
     hasThirdPartyEvidence,
     hotThreshold: context.hotThreshold,
@@ -220,7 +226,8 @@ export function buildQualification(extraction: QualificationExtraction, context:
     ) as Qualification["criteria"],
     reasoning: extraction.reasoning,
     buyingSignals,
-    conflicts: extraction.conflicts,
+    conflicts,
+    caveats,
     recommendedNextStep: extraction.recommendedNextStep,
   };
 }
