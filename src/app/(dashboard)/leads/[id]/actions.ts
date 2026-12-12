@@ -1,0 +1,65 @@
+"use server";
+
+import { runs } from "@trigger.dev/sdk";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { getAdminSession } from "@/lib/auth";
+import { getSignup, requestEnrichmentRetry } from "@/lib/leads/repository";
+import { retryEnrichment, type RetryMode, type RetryOutcome, type RunState } from "@/lib/leads/retry";
+import { triggerEnrichment } from "@/lib/leads/trigger-enrichment";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+const inputSchema = z.object({
+  signupId: z.uuid(),
+  mode: z.enum(["resume", "fresh"]),
+  cancelActiveRun: z.boolean(),
+});
+
+export type RetryActionResult = RetryOutcome | { ok: false; reason: "unauthorized" | "invalid" };
+
+async function getRunState(runId: string): Promise<RunState> {
+  try {
+    const run = await runs.retrieve(runId);
+    return run.isCompleted ? "finished" : "active";
+  } catch {
+    // unreachable api, or a run from another environment
+    return "unknown";
+  }
+}
+
+// The one place the Next.js app triggers a task. A new signup never comes
+// through here; that is always the database webhook.
+export async function retryLeadEnrichment(input: {
+  signupId: string;
+  mode: RetryMode;
+  cancelActiveRun: boolean;
+}): Promise<RetryActionResult> {
+  // server actions are public endpoints: check the caller every time, whatever the UI showed them
+  const session = await getAdminSession();
+  if (session.status !== "admin") return { ok: false, reason: "unauthorized" };
+
+  const parsed = inputSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, reason: "invalid" };
+
+  // the state functions are service-role only, so the write uses the secret
+  // key, after the check above
+  const db = createAdminClient();
+  const result = await retryEnrichment(
+    {
+      getSignup: (signupId) => getSignup(db, signupId),
+      getRunState,
+      cancelRun: async (runId) => {
+        await runs.cancel(runId);
+      },
+      requestRetry: (signupId, options) => requestEnrichmentRetry(db, signupId, options),
+      triggerEnrichment: async (ref) => {
+        await triggerEnrichment(ref);
+      },
+      now: () => new Date(),
+    },
+    parsed.data,
+  );
+
+  revalidatePath(`/leads/${parsed.data.signupId}`);
+  return result;
+}

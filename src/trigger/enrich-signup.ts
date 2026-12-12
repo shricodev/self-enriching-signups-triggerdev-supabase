@@ -14,7 +14,7 @@ import {
 } from "@/lib/ai/schemas";
 import { getQualificationEnv, getTriggerDashboardUrl } from "@/lib/env";
 import { getCompanyDomain, getEmailDomain, isPersonalEmailDomain } from "@/lib/leads/email";
-import { enrichmentKey, notificationKey, researchKey, signupTag } from "@/lib/leads/keys";
+import { notificationKey, researchKey, signupTag } from "@/lib/leads/keys";
 import { buildQualification } from "@/lib/leads/qualification";
 import {
   claimEnrichment,
@@ -56,13 +56,6 @@ async function globalKey(key: string) {
   // the default scope ties a key to the triggering run; these have to hold
   // across runs, since a replayed webhook arrives as a different run
   return idempotencyKeys.create(key, { scope: "global" });
-}
-
-export async function triggerEnrichment(ref: AttemptRef) {
-  return enrichSignup.trigger(ref, {
-    idempotencyKey: await globalKey(enrichmentKey(ref)),
-    tags: [signupTag(ref.signupId)],
-  });
 }
 
 // Sends the alert for a notification row that is waiting. Called after the

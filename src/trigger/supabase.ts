@@ -1,7 +1,7 @@
 import { AbortTaskRunError, logger, tags, webhook, webhooks } from "@trigger.dev/sdk";
 import { signupTag } from "@/lib/leads/keys";
+import { triggerEnrichment } from "@/lib/leads/trigger-enrichment";
 import { parseSignupInsertEvent, signupInsertFilter } from "@/lib/leads/webhook";
-import { triggerEnrichment } from "./enrich-signup";
 
 // The URL Supabase delivers to. Trigger.dev hosts it; each environment (dev,
 // staging, prod) gets its own URL and its own secret, which Supabase sends as
