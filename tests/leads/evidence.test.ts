@@ -105,6 +105,11 @@ describe("isQuoteInSource", () => {
     expect(isQuoteInSource("Ada Lovelace serves as Chief Technology Officer", profile.text)).toBe(false);
   });
 
+  it("accepts the short structured lines search results contain", () => {
+    expect(isQuoteInSource("Employees: 120", "Company: Example Co\nEmployees: 120\nFounded: 2019")).toBe(true);
+    expect(isQuoteInSource("Founded: 2019", "Company: Example Co\nEmployees: 120\nFounded: 2019")).toBe(true);
+  });
+
   it("rejects quotes too short to mean anything", () => {
     expect(isQuoteInSource("the", profile.text)).toBe(false);
     expect(isQuoteInSource("CTO at", profile.text)).toBe(false);
