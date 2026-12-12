@@ -226,8 +226,9 @@ pnpm build
 - **Database guard.** Trigger.dev keeps idempotency keys for a limited time, and two deliveries can race. `claim_enrichment` locks the row and only one run gets `claimed`; a finished attempt answers `already_done`.
 - **Guarded write-back.** `complete_enrichment` and `fail_enrichment` only update the row if the version, attempt, run id and `processing` status all still match. A run that was superseded while it worked has its result discarded.
 - **Partial results.** If one research branch fails, the other is stored and the lead is marked `partial`. A partial lead is never classified as hot.
-- **Manual retry.** "Retry failed research" starts the next attempt of the same version and reuses the research that succeeded. "Re-run from scratch" starts a new version. Both are server actions that check the admin allowlist.
-- **Stuck rows.** A run that crashes or is cancelled cannot update its row. When you retry a lead that still says Enriching, the app asks Trigger.dev for the run's real status; if the run is still active you are asked before it is cancelled.
+- **Manual retry.** "Retry failed research" starts the next attempt of the same version and reuses the research that succeeded. "Re-run from scratch" starts a new version. Both are server actions that check the admin allowlist, and the database refuses a retry that was decided on an attempt that has since been replaced.
+- **Stuck rows.** A run that crashes or is cancelled cannot update its row. When you retry a lead that still says Enriching, the app asks Trigger.dev for the run's real status; if the run is still active you are asked before it is cancelled. Research results are stored when both branches have returned, so a run cancelled while it waits loses what its research tasks had found, and the new attempt runs both again.
+- **Slack alerts.** One row per signup, version and channel, claimed by a single run before anything is sent. Once Slack has accepted a message the run never fails, even if recording that fails, because a failed run would be retried and post again. An alert that is queued, failed or stuck can be sent again from the lead page without repeating any research.
 
 ## Project structure
 
@@ -296,7 +297,8 @@ Once the cause is fixed, open the lead and use "Start enrichment".
 ## Known limitations
 
 - **Supabase delivers each webhook once.** Database Webhooks are a `pg_net` call with no retry. If the request never reaches Trigger.dev (network failure, wrong secret, Trigger.dev unavailable), nothing redelivers it. The row stays `pending`, the dashboard marks it Stalled after a minute, and an admin starts it by hand. There is no background sweeper.
-- **Slack alerts are at-least-once.** An Incoming Webhook returns no message id and accepts no idempotency key. If Slack accepts a message but the response is lost, the retry posts it again. One row per signup, version and channel, claimed before sending, prevents duplicates in every other case.
+- **Slack alerts are at-least-once.** An Incoming Webhook returns no message id and accepts no idempotency key. If Slack accepts a message but the response never arrives (a timeout, or the run dying right after the request), the retry or a manual resend posts it again. That window can't be closed from this side.
+- **The webhook sends the whole row to Trigger.dev.** Supabase Database Webhooks post the full record, so the name, email and stated use case of each signup are stored in Trigger.dev's webhook delivery history and run payloads for as long as your plan retains them. The research tasks themselves are not given the email address.
 - **A crashed run is only noticed when someone looks.** Trigger.dev doesn't call `onFailure` for crashed or cancelled runs, so the row keeps saying Enriching until an admin retries it.
 - **Identity matching is conservative.** Common names, people with little public professional presence and personal email addresses often end as `ambiguous` or `unresolved`. That keeps two people from being merged, at the cost of more leads landing in `needs_review`.
 - **Research reflects what search returns.** Employee counts and similar figures are marked as estimates. Every finding links to its source so it can be checked.
