@@ -8,7 +8,7 @@ const serviceFunctions = [
   "public.claim_enrichment(gen_random_uuid(), 1, 1, 'run_x')",
   "public.complete_enrichment(gen_random_uuid(), 1, 1, 'run_x', 'completed', '{}', null, null, null, null, '{}', '{}', false)",
   "public.fail_enrichment(gen_random_uuid(), 1, 1, 'run_x', 'boom')",
-  "public.request_enrichment_retry(gen_random_uuid(), true)",
+  "public.request_enrichment_retry(gen_random_uuid(), true, false, 1, 1)",
   "public.claim_sales_notification(gen_random_uuid(), 1, 'slack', 'run_x')",
 ];
 

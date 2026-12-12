@@ -1,6 +1,7 @@
-import { batch, idempotencyKeys, logger, metadata, schemaTask } from "@trigger.dev/sdk";
+import { AbortTaskRunError, batch, idempotencyKeys, logger, metadata, schemaTask } from "@trigger.dev/sdk";
 import { z } from "zod";
 import { enrichmentConcurrency } from "@/config/research";
+import { PermanentError } from "@/lib/ai/client";
 import { evaluateFit } from "@/lib/ai/evaluate-fit";
 import {
   companyResearchSchema,
@@ -124,14 +125,18 @@ export const enrichSignup = schemaTask({
 
     let person: PersonResearch | null = storedPerson?.success ? storedPerson.data : null;
     let company: CompanyResearch | null = storedCompany?.success ? storedCompany.data : null;
-    let personError: string | null = null;
-    let companyError: string | null = null;
+    // A branch this attempt already recorded as failed stays failed. Only this
+    // run writes "failed" to its own attempt row, so seeing it here means
+    // Trigger.dev is retrying the run, and the research task has used up its
+    // own retries. Running it again would start a new child run from scratch.
+    let personError: string | null = run.person_status === "failed" ? (run.person_error ?? "research failed") : null;
+    let companyError: string | null = run.company_status === "failed" ? (run.company_error ?? "research failed") : null;
     const usage: EnrichmentUsage = storedUsage.success
       ? storedUsage.data
       : { person: null, company: null, qualification: null };
 
-    const needsPerson = person === null;
-    const needsCompany = company === null;
+    const needsPerson = person === null && personError === null;
+    const needsCompany = company === null && companyError === null;
     if (!needsPerson && run.person_status === "reused") await note("person_reused", "Reused person research from an earlier attempt");
     if (!needsCompany && run.company_status === "reused") await note("company_reused", "Reused company research from an earlier attempt");
 
@@ -192,7 +197,9 @@ export const enrichSignup = schemaTask({
         companyResult = result.ok ? { ok: true, ...result.output } : { ok: false, error: describeChildError(result.error) };
       }
 
-      // each branch is stored on its own, so one failing doesn't cost the other
+      // each branch is stored on its own, so one failing doesn't cost the other.
+      // Both are stored here, after the wait: a run cancelled while it waits
+      // never gets this far, and what its children found is not kept.
       if (personResult?.ok) {
         person = personResult.research;
         usage.person = personResult.usage;
@@ -224,12 +231,28 @@ export const enrichSignup = schemaTask({
     }
 
     metadata.set("stage", "qualifying");
-    await setEnrichmentStage(db, ref, runId, "qualifying");
+    if (!(await setEnrichmentStage(db, ref, runId, "qualifying"))) {
+      // a manual retry abandoned this attempt while the research ran. The
+      // write-back would be refused anyway, so don't pay for the evaluation.
+      logger.warn("stopping: the signup has moved on to a newer attempt");
+      return { outcome: "stale" as const };
+    }
     await note("qualifying", "Evaluating fit against the ideal customer profile");
 
     // if this throws, Trigger.dev retries the run and the research above is
     // picked up from the attempt row instead of being repeated
-    const fit = await evaluateFit({ useCase: signup.use_case, person, company });
+    let fit: Awaited<ReturnType<typeof evaluateFit>>;
+    try {
+      fit = await evaluateFit({ useCase: signup.use_case, person, company });
+    } catch (error) {
+      if (!(error instanceof PermanentError)) throw error;
+      // a rejected key or a refusal: another run attempt gets the same answer.
+      // The research stays on the attempt row, so a manual retry reuses it.
+      const message = `Qualification failed: ${error.message}`;
+      const failed = await failEnrichment(db, ref, runId, message);
+      if (failed.outcome === "failed") await note("failed", message);
+      throw new AbortTaskRunError(message);
+    }
     usage.qualification = fit.usage;
 
     const isPartial = !person || !company;

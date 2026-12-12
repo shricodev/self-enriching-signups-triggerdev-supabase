@@ -107,7 +107,7 @@ export function RetryControls({
             </AlertDialogTitle>
             <AlertDialogDescription>
               {dialog?.confirm === "cancel"
-                ? "Trigger.dev reports that the enrichment run is still active. Restarting cancels it and starts a new attempt. Research that already finished is kept."
+                ? "Trigger.dev reports that the enrichment run is still active. Restarting cancels it and starts a new attempt. Research the cancelled run had in progress runs again."
                 : "This starts a new enrichment version. Person and company research both run again, which uses search and model credits. The current result stays in the history."}
             </AlertDialogDescription>
           </AlertDialogHeader>

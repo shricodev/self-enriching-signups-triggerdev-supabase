@@ -16,7 +16,7 @@ import { createSearchWebTool } from "@/lib/ai/tools/search-web";
 import { emptyPersonResearch, resolvePersonResearch } from "@/lib/leads/research";
 import { researchLimit, researchRetry } from "./concurrency";
 
-// The email address itself never leaves the database: research only needs to
+// The research tasks are not given the email address: research only needs to
 // know whether it was a work address and which domain it was on.
 const payloadSchema = z.object({
   signupId: z.uuid(),

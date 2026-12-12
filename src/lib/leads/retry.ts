@@ -1,4 +1,4 @@
-import type { AttemptRef, RetryResult, SignupRow } from "./repository";
+import type { AttemptRef, NotificationStatus, RetryResult, SignupRow } from "./repository";
 
 // Deciding whether a manual retry may go ahead. Kept free of Next.js,
 // Supabase and Trigger.dev imports so the rules can be tested on their own;
@@ -15,12 +15,15 @@ export type RunState = "active" | "finished" | "unknown";
 export type RetryDeps = {
   getSignup: (signupId: string) => Promise<Pick<
     SignupRow,
-    "id" | "enrichment_status" | "trigger_run_id" | "updated_at"
+    "id" | "enrichment_status" | "enrichment_version" | "enrichment_attempt" | "trigger_run_id" | "updated_at"
   > | null>;
   // asks Trigger.dev what the run is doing right now
   getRunState: (runId: string) => Promise<RunState>;
   cancelRun: (runId: string) => Promise<void>;
-  requestRetry: (signupId: string, options: { fresh: boolean; takeover: boolean }) => Promise<RetryResult>;
+  requestRetry: (
+    signupId: string,
+    options: { fresh: boolean; takeover: boolean; expected: { version: number; attempt: number } },
+  ) => Promise<RetryResult>;
   triggerEnrichment: (ref: AttemptRef) => Promise<void>;
   now: () => Date;
 };
@@ -86,10 +89,16 @@ export async function retryEnrichment(
     takeover = true;
   }
 
-  const result = await deps.requestRetry(input.signupId, { fresh: input.mode === "fresh", takeover });
+  // everything above was decided from a read that is already old. The database
+  // only goes ahead if the signup is still on the attempt that was looked at.
+  const result = await deps.requestRetry(input.signupId, {
+    fresh: input.mode === "fresh",
+    takeover,
+    expected: { version: signup.enrichment_version, attempt: signup.enrichment_attempt },
+  });
   if (result.outcome === "not_found") return { ok: false, reason: "not_found" };
   if (result.outcome === "not_resumable") return { ok: false, reason: "not_resumable" };
-  if (result.outcome === "in_progress") return { ok: false, reason: "changed" };
+  if (result.outcome === "in_progress" || result.outcome === "changed") return { ok: false, reason: "changed" };
 
   try {
     await deps.triggerEnrichment({ signupId: input.signupId, version: result.version, attempt: result.attempt });
@@ -100,4 +109,57 @@ export async function retryEnrichment(
   }
 
   return { ok: true, version: result.version, attempt: result.attempt };
+}
+
+// The same idea for a sales alert that didn't go out: queued but never
+// triggered, failed, or left as "sending" by a run that died.
+
+export type ResendDeps = {
+  // the notification for the signup's current enrichment version
+  getNotification: (
+    signupId: string,
+  ) => Promise<{ version: number; status: NotificationStatus; runId: string | null } | null>;
+  getRunState: (runId: string) => Promise<RunState>;
+  // puts a "sending" row back so it can be claimed again
+  releaseNotification: (signupId: string, version: number, runId: string) => Promise<boolean>;
+  triggerNotification: (ref: { signupId: string; version: number }) => Promise<void>;
+};
+
+export type ResendOutcome =
+  | { ok: true }
+  | {
+      ok: false;
+      reason:
+        | "not_found"
+        // sent, or skipped on purpose: nothing to send again
+        | "not_resendable"
+        // a run is sending it right now, or can't be looked up
+        | "run_active"
+        | "trigger_failed";
+    };
+
+export function canResendNotification(status: NotificationStatus): boolean {
+  return status === "pending" || status === "failed" || status === "sending";
+}
+
+export async function resendNotification(deps: ResendDeps, signupId: string): Promise<ResendOutcome> {
+  const notification = await deps.getNotification(signupId);
+  if (!notification) return { ok: false, reason: "not_found" };
+  if (!canResendNotification(notification.status)) return { ok: false, reason: "not_resendable" };
+
+  if (notification.status === "sending") {
+    // only safe to take from a run that is definitely over. If it did post
+    // before it died, sending again is a duplicate; the UI says so.
+    const state = notification.runId ? await deps.getRunState(notification.runId) : "finished";
+    if (state !== "finished") return { ok: false, reason: "run_active" };
+    if (notification.runId) await deps.releaseNotification(signupId, notification.version, notification.runId);
+  }
+
+  try {
+    // no idempotency key: the claim in the database is what allows one sender
+    await deps.triggerNotification({ signupId, version: notification.version });
+  } catch {
+    return { ok: false, reason: "trigger_failed" };
+  }
+  return { ok: true };
 }

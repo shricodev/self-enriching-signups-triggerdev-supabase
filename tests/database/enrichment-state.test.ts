@@ -33,8 +33,30 @@ const complete = (
 const fail = (db: PGlite, id: string, version: number, attempt: number, runId: string) =>
   rpc<Outcome>(db, `public.fail_enrichment($1, $2, $3, $4, 'research failed')`, [id, version, attempt, runId]);
 
-const retry = (db: PGlite, id: string, fresh: boolean, takeover = false) =>
-  rpc<Outcome>(db, `public.request_enrichment_retry($1, $2, $3)`, [id, fresh, takeover]);
+// expects the attempt the signup is on right now, unless the test says otherwise
+async function retry(
+  db: PGlite,
+  id: string,
+  fresh: boolean,
+  takeover = false,
+  expected?: { version: number; attempt: number },
+) {
+  const seen =
+    expected ??
+    (
+      await db.query<{ version: number; attempt: number }>(
+        `select enrichment_version as version, enrichment_attempt as attempt from public.signups where id = $1`,
+        [id],
+      )
+    ).rows[0] ?? { version: 1, attempt: 1 };
+  return rpc<Outcome>(db, `public.request_enrichment_retry($1, $2, $3, $4, $5)`, [
+    id,
+    fresh,
+    takeover,
+    seen.version,
+    seen.attempt,
+  ]);
+}
 
 describe("enrichment state transitions", () => {
   let db: PGlite;
@@ -294,6 +316,33 @@ describe("enrichment state transitions", () => {
         [id],
       );
       expect(abandoned.rows[0].stage).toBe("abandoned");
+    });
+
+    it("refuses a takeover decided on an attempt that has since been replaced", async () => {
+      // two people look at the same crashed run and both press restart
+      await claim(db, id, 1, 1, "run_a");
+      const seen = { version: 1, attempt: 1 };
+
+      expect(await retry(db, id, false, true, seen)).toEqual({ outcome: "queued", version: 1, attempt: 2 });
+      await claim(db, id, 1, 2, "run_b");
+
+      expect((await retry(db, id, false, true, seen)).outcome).toBe("changed");
+      // the run that picked up the first retry is left alone
+      expect(await getSignup(db, id)).toMatchObject({
+        enrichment_status: "processing",
+        enrichment_attempt: 2,
+        trigger_run_id: "run_b",
+      });
+    });
+
+    it("refuses a fresh run requested against an older version", async () => {
+      await claim(db, id, 1, 1, "run_a");
+      await complete(db, id, 1, 1, "run_a");
+      const seen = { version: 1, attempt: 1 };
+
+      expect((await retry(db, id, true, false, seen)).outcome).toBe("queued");
+      expect((await retry(db, id, true, true, seen)).outcome).toBe("changed");
+      expect((await getSignup(db, id)).enrichment_version).toBe(2);
     });
   });
 

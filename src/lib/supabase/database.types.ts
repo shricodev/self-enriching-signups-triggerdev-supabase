@@ -106,7 +106,7 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "request_enrichment_retry":
-{ Args: { "p_fresh": boolean,"p_signup_id": string,"p_takeover"?: boolean }; Returns: Json
+{ Args: { "p_expected_attempt": number,"p_expected_version": number,"p_fresh": boolean,"p_signup_id": string,"p_takeover": boolean }; Returns: Json
                            }
           }
           Enums: {

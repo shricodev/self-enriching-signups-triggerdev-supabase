@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { isStalled, retryEnrichment, STALLED_AFTER_MS, type RetryDeps, type RunState } from "@/lib/leads/retry";
-import type { EnrichmentStatus, RetryResult } from "@/lib/leads/repository";
+import {
+  canResendNotification,
+  isStalled,
+  resendNotification,
+  retryEnrichment,
+  STALLED_AFTER_MS,
+  type ResendDeps,
+  type RetryDeps,
+  type RunState,
+} from "@/lib/leads/retry";
+import type { EnrichmentStatus, NotificationStatus, RetryResult } from "@/lib/leads/repository";
 
 const now = new Date("2026-12-12T12:00:00.000Z");
 const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
@@ -20,6 +29,8 @@ function setup(options: {
         : {
             id: "signup-1",
             enrichment_status: options.status ?? "failed",
+            enrichment_version: 1,
+            enrichment_attempt: 1,
             trigger_run_id: options.runId === undefined ? "run_1" : options.runId,
             updated_at: options.updatedAt ?? ago(10 * 60_000),
           },
@@ -34,6 +45,8 @@ function setup(options: {
 }
 
 const input = { signupId: "signup-1", mode: "resume" as const, cancelActiveRun: false };
+// the attempt the rules saw when they read the signup
+const expected = { version: 1, attempt: 1 };
 
 describe("isStalled", () => {
   it("is false for a signup that was queued moments ago", () => {
@@ -55,7 +68,7 @@ describe("retryEnrichment", () => {
     const result = await retryEnrichment(deps, input);
 
     expect(result).toEqual({ ok: true, version: 1, attempt: 2 });
-    expect(deps.requestRetry).toHaveBeenCalledWith("signup-1", { fresh: false, takeover: false });
+    expect(deps.requestRetry).toHaveBeenCalledWith("signup-1", { fresh: false, takeover: false, expected });
     expect(deps.triggerEnrichment).toHaveBeenCalledWith({ signupId: "signup-1", version: 1, attempt: 2 });
     // a finished row needs no question put to trigger.dev
     expect(deps.getRunState).not.toHaveBeenCalled();
@@ -66,7 +79,7 @@ describe("retryEnrichment", () => {
     const result = await retryEnrichment(deps, { ...input, mode: "fresh" });
 
     expect(result).toEqual({ ok: true, version: 2, attempt: 1 });
-    expect(deps.requestRetry).toHaveBeenCalledWith("signup-1", { fresh: true, takeover: false });
+    expect(deps.requestRetry).toHaveBeenCalledWith("signup-1", { fresh: true, takeover: false, expected });
     expect(deps.triggerEnrichment).toHaveBeenCalledWith({ signupId: "signup-1", version: 2, attempt: 1 });
   });
 
@@ -97,7 +110,7 @@ describe("retryEnrichment", () => {
       const deps = setup({ status: "pending", runId: null, updatedAt: ago(5 * 60_000) });
 
       expect(await retryEnrichment(deps, input)).toMatchObject({ ok: true });
-      expect(deps.requestRetry).toHaveBeenCalledWith("signup-1", { fresh: false, takeover: true });
+      expect(deps.requestRetry).toHaveBeenCalledWith("signup-1", { fresh: false, takeover: true, expected });
       expect(deps.cancelRun).not.toHaveBeenCalled();
     });
   });
@@ -124,7 +137,7 @@ describe("retryEnrichment", () => {
 
       expect(result).toMatchObject({ ok: true });
       expect(deps.cancelRun).toHaveBeenCalledWith("run_1");
-      expect(deps.requestRetry).toHaveBeenCalledWith("signup-1", { fresh: false, takeover: true });
+      expect(deps.requestRetry).toHaveBeenCalledWith("signup-1", { fresh: false, takeover: true, expected });
       expect(deps.cancelRun.mock.invocationCallOrder[0]).toBeLessThan(deps.requestRetry.mock.invocationCallOrder[0]);
     });
 
@@ -142,12 +155,12 @@ describe("retryEnrichment", () => {
 
       expect(await retryEnrichment(deps, input)).toMatchObject({ ok: true });
       expect(deps.cancelRun).not.toHaveBeenCalled();
-      expect(deps.requestRetry).toHaveBeenCalledWith("signup-1", { fresh: false, takeover: true });
+      expect(deps.requestRetry).toHaveBeenCalledWith("signup-1", { fresh: false, takeover: true, expected });
     });
   });
 
-  it("reports a retry that someone else got to first", async () => {
-    const deps = setup({ status: "failed", retryResult: { outcome: "in_progress" } });
+  it.each(["in_progress", "changed"] as const)("reports a retry that someone else got to first (%s)", async (outcome) => {
+    const deps = setup({ status: "failed", retryResult: { outcome } });
 
     expect(await retryEnrichment(deps, input)).toEqual({ ok: false, reason: "changed" });
     expect(deps.triggerEnrichment).not.toHaveBeenCalled();
@@ -158,5 +171,68 @@ describe("retryEnrichment", () => {
     deps.triggerEnrichment.mockRejectedValueOnce(new Error("unreachable"));
 
     expect(await retryEnrichment(deps, input)).toEqual({ ok: false, reason: "trigger_failed" });
+  });
+});
+
+describe("resendNotification", () => {
+  function resendSetup(notification: { status: NotificationStatus; runId?: string | null } | null, runState: RunState = "finished") {
+    return {
+      getNotification: vi.fn(async () =>
+        notification ? { version: 2, status: notification.status, runId: notification.runId ?? null } : null,
+      ),
+      getRunState: vi.fn(async () => runState),
+      releaseNotification: vi.fn(async () => true),
+      triggerNotification: vi.fn(async () => {}),
+    } satisfies ResendDeps;
+  }
+
+  it.each(["pending", "failed"] as const)("sends a %s alert without touching the run that held it", async (status) => {
+    const deps = resendSetup({ status, runId: "run_old" });
+
+    expect(await resendNotification(deps, "signup-1")).toEqual({ ok: true });
+    expect(deps.triggerNotification).toHaveBeenCalledWith({ signupId: "signup-1", version: 2 });
+    expect(deps.getRunState).not.toHaveBeenCalled();
+    expect(deps.releaseNotification).not.toHaveBeenCalled();
+  });
+
+  it.each(["sent", "skipped"] as const)("does not send a %s alert again", async (status) => {
+    const deps = resendSetup({ status });
+
+    expect(canResendNotification(status)).toBe(false);
+    expect(await resendNotification(deps, "signup-1")).toEqual({ ok: false, reason: "not_resendable" });
+    expect(deps.triggerNotification).not.toHaveBeenCalled();
+  });
+
+  it("reports a lead that has no alert", async () => {
+    const deps = resendSetup(null);
+
+    expect(await resendNotification(deps, "signup-1")).toEqual({ ok: false, reason: "not_found" });
+    expect(deps.triggerNotification).not.toHaveBeenCalled();
+  });
+
+  it.each(["active", "unknown"] as const)("leaves an alert alone while its run is %s", async (runState) => {
+    // taking it now could post the same alert from two runs
+    const deps = resendSetup({ status: "sending", runId: "run_1" }, runState);
+
+    expect(await resendNotification(deps, "signup-1")).toEqual({ ok: false, reason: "run_active" });
+    expect(deps.releaseNotification).not.toHaveBeenCalled();
+    expect(deps.triggerNotification).not.toHaveBeenCalled();
+  });
+
+  it("releases an alert held by a run that has ended, then sends it", async () => {
+    const deps = resendSetup({ status: "sending", runId: "run_1" }, "finished");
+
+    expect(await resendNotification(deps, "signup-1")).toEqual({ ok: true });
+    expect(deps.releaseNotification).toHaveBeenCalledWith("signup-1", 2, "run_1");
+    expect(deps.releaseNotification.mock.invocationCallOrder[0]).toBeLessThan(
+      deps.triggerNotification.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("reports a trigger failure", async () => {
+    const deps = resendSetup({ status: "failed" });
+    deps.triggerNotification.mockRejectedValueOnce(new Error("unreachable"));
+
+    expect(await resendNotification(deps, "signup-1")).toEqual({ ok: false, reason: "trigger_failed" });
   });
 });

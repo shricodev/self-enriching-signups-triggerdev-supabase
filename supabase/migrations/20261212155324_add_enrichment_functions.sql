@@ -218,10 +218,15 @@ $$;
 -- p_takeover lets the caller retry a signup that still looks pending or
 -- processing. The caller must have confirmed with Trigger.dev that no run is
 -- working on it (or cancelled it) before passing true.
+-- That check happens outside this transaction, so the caller also says which
+-- attempt it looked at. If the signup has moved on since (two people pressing
+-- retry), the second request is refused instead of abandoning the new attempt.
 create function public.request_enrichment_retry(
   p_signup_id uuid,
   p_fresh boolean,
-  p_takeover boolean default false
+  p_takeover boolean,
+  p_expected_version integer,
+  p_expected_attempt integer
 )
 returns jsonb
 language plpgsql
@@ -237,6 +242,10 @@ begin
 
   if not found then
     return jsonb_build_object('outcome', 'not_found');
+  end if;
+
+  if v_signup.enrichment_version <> p_expected_version or v_signup.enrichment_attempt <> p_expected_attempt then
+    return jsonb_build_object('outcome', 'changed');
   end if;
 
   if v_signup.enrichment_status in ('pending', 'processing') then
@@ -346,7 +355,7 @@ revoke execute on function
   public.complete_enrichment(uuid, integer, integer, text, public.enrichment_status, jsonb, text, smallint,
     public.lead_classification, public.research_confidence, jsonb, jsonb, boolean, text),
   public.fail_enrichment(uuid, integer, integer, text, text),
-  public.request_enrichment_retry(uuid, boolean, boolean),
+  public.request_enrichment_retry(uuid, boolean, boolean, integer, integer),
   public.claim_sales_notification(uuid, integer, text, text)
 from public, anon, authenticated;
 
@@ -355,7 +364,7 @@ grant execute on function
   public.complete_enrichment(uuid, integer, integer, text, public.enrichment_status, jsonb, text, smallint,
     public.lead_classification, public.research_confidence, jsonb, jsonb, boolean, text),
   public.fail_enrichment(uuid, integer, integer, text, text),
-  public.request_enrichment_retry(uuid, boolean, boolean),
+  public.request_enrichment_retry(uuid, boolean, boolean, integer, integer),
   public.claim_sales_notification(uuid, integer, text, text)
 to service_role;
 

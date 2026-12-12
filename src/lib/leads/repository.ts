@@ -66,12 +66,22 @@ const attemptFilter = (ref: AttemptRef) => ({
   enrichment_attempt: ref.attempt,
 });
 
-export async function setEnrichmentStage(db: Db, ref: AttemptRef, runId: string, stage: Enums<"enrichment_stage">) {
-  const { error } = await db
+// Returns false when the attempt no longer belongs to this run: a manual retry
+// abandoned it. The caller should stop instead of spending more on it.
+export async function setEnrichmentStage(
+  db: Db,
+  ref: AttemptRef,
+  runId: string,
+  stage: Enums<"enrichment_stage">,
+): Promise<boolean> {
+  const { data, error } = await db
     .from("enrichment_runs")
     .update({ stage })
-    .match({ ...attemptFilter(ref), trigger_run_id: runId });
+    .match({ ...attemptFilter(ref), trigger_run_id: runId })
+    .neq("stage", "abandoned")
+    .select("id");
   check("set stage", error);
+  return (data?.length ?? 0) > 0;
 }
 
 type ResearchOutcome<T> = { status: "completed"; result: T } | { status: "failed"; error: string };
@@ -100,6 +110,8 @@ export async function saveResearch(
     .from("enrichment_runs")
     .update({ ...update, usage: asJson(usage) })
     .match({ ...attemptFilter(ref), trigger_run_id: runId });
+  // deliberately not limited to live attempts: research that finishes after a
+  // manual retry abandoned the attempt is still worth keeping for the record
   check(`save ${kind} research`, error);
 }
 
@@ -168,18 +180,27 @@ export async function failEnrichment(db: Db, ref: AttemptRef, runId: string, mes
 export type RetryResult =
   | { outcome: "queued"; version: number; attempt: number }
   | { outcome: "in_progress" }
+  // someone else retried between the caller's read and this call
+  | { outcome: "changed" }
   | { outcome: "not_resumable" }
   | { outcome: "not_found" };
 
 export async function requestEnrichmentRetry(
   db: Db,
   signupId: string,
-  options: { fresh: boolean; takeover: boolean },
+  options: {
+    fresh: boolean;
+    takeover: boolean;
+    // the attempt the caller looked at when it decided to retry
+    expected: { version: number; attempt: number };
+  },
 ) {
   const { data, error } = await db.rpc("request_enrichment_retry", {
     p_signup_id: signupId,
     p_fresh: options.fresh,
     p_takeover: options.takeover,
+    p_expected_version: options.expected.version,
+    p_expected_attempt: options.expected.attempt,
   });
   check("request_enrichment_retry", error);
   return parseOutcome<RetryResult>("request_enrichment_retry", data);
@@ -222,15 +243,15 @@ export async function claimSalesNotification(db: Db, signupId: string, version: 
 }
 
 // Only the run that claimed the notification can settle it, and only while it
-// is still marked as sending.
+// is still marked as sending. Returns whether it changed anything.
 export async function settleSalesNotification(
   db: Db,
   signupId: string,
   version: number,
   runId: string,
   result: { status: "sent" } | { status: "failed" | "skipped"; error: string },
-) {
-  const { error } = await db
+): Promise<boolean> {
+  const { data, error } = await db
     .from("sales_notifications")
     .update(
       result.status === "sent"
@@ -243,8 +264,25 @@ export async function settleSalesNotification(
       channel: "slack",
       trigger_run_id: runId,
       status: "sending",
-    });
+    })
+    .select("id");
   check("settle notification", error);
+  return (data?.length ?? 0) > 0;
+}
+
+// For a notification whose run died while it was marked as sending: nothing
+// else can claim it until it is put back. The caller must have checked with
+// Trigger.dev that the run holding it has ended.
+export async function releaseSalesNotification(
+  db: Db,
+  signupId: string,
+  version: number,
+  runId: string,
+): Promise<boolean> {
+  return settleSalesNotification(db, signupId, version, runId, {
+    status: "failed",
+    error: "The run sending this alert ended before recording the result.",
+  });
 }
 
 // Dashboard reads. The enrichment JSONB is left out of the list on purpose: it
