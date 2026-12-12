@@ -81,7 +81,6 @@ export type Finding<T> = {
 export const senioritySchema = z.enum(["founder", "executive", "director", "manager", "senior_ic", "ic", "other"]);
 export const publicWorkKindSchema = z.enum(["article", "talk", "podcast", "open_source", "other"]);
 export const employeeRangeSchema = z.enum(["1-10", "11-50", "51-200", "201-500", "501-1000", "1001-5000", "5000+"]);
-export type EmployeeRange = z.infer<typeof employeeRangeSchema>;
 
 // What the person research model returns.
 

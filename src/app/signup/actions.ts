@@ -41,7 +41,11 @@ export async function submitSignup(_previous: SignupFormState, formData: FormDat
 
   const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   const recent = await db.from("signups").select("id", { count: "exact", head: true }).gte("created_at", oneHourAgo);
-  if (recent.error) return failed("Something went wrong on our side. Please try again in a moment.");
+  if (recent.error) {
+    // the code only: postgres messages can quote row values
+    console.error("signup: could not count recent signups", recent.error.code);
+    return failed("Something went wrong on our side. Please try again in a moment.");
+  }
   if ((recent.count ?? 0) >= MAX_SIGNUPS_PER_HOUR) {
     return failed("We're getting a lot of signups right now. Please try again in an hour.");
   }
@@ -59,6 +63,7 @@ export async function submitSignup(_previous: SignupFormState, formData: FormDat
   // unique violation: this address already signed up. Same answer either way,
   // so the form can't be used to find out who is on the list.
   if (error && error.code !== "23505") {
+    console.error("signup: insert failed", error.code);
     return failed("Something went wrong on our side. Please try again in a moment.");
   }
 
