@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // build output of `trigger dev`
+    ".trigger/**",
   ]),
 ]);
 
