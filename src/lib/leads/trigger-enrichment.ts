@@ -1,5 +1,6 @@
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import type { enrichSignup } from "@/trigger/enrich-signup";
+import type { notifySales } from "@/trigger/notify-sales";
 import { enrichmentKey, signupTag } from "./keys";
 import type { AttemptRef } from "./repository";
 
@@ -13,4 +14,10 @@ export async function triggerEnrichment(ref: AttemptRef) {
     idempotencyKey: await idempotencyKeys.create(enrichmentKey(ref), { scope: "global" }),
     tags: [signupTag(ref.signupId)],
   });
+}
+
+// Manual resend only. An enrichment triggers its own alert with a key; this
+// one has none, and relies on the notification row being claimed by one run.
+export async function triggerSalesNotification(ref: { signupId: string; version: number }) {
+  return tasks.trigger<typeof notifySales>("notify-sales", ref, { tags: [signupTag(ref.signupId)] });
 }

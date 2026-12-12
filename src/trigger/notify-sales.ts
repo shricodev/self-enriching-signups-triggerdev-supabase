@@ -1,8 +1,8 @@
-import { AbortTaskRunError, logger, schemaTask } from "@trigger.dev/sdk";
+import { AbortTaskRunError, logger, schemaTask, wait } from "@trigger.dev/sdk";
 import { z } from "zod";
 import { enrichmentSchema } from "@/lib/ai/schemas";
 import { getNotificationEnv } from "@/lib/env";
-import { claimSalesNotification, getSignup, settleSalesNotification } from "@/lib/leads/repository";
+import { claimSalesNotification, getSignup, recordEvent, settleSalesNotification } from "@/lib/leads/repository";
 import { shouldNotifySales } from "@/lib/leads/scoring";
 import { buildSalesAlert, sendSlackMessage } from "@/lib/notifications/slack";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -32,13 +32,26 @@ export const notifySales = schemaTask({
       return { outcome: claim.outcome };
     }
 
+    const signup = await getSignup(db, signupId);
+
+    // shows up in the lead's timeline, and is what makes an open lead page
+    // refresh: only signups and enrichment_events are published to realtime
+    const note = async (type: string, message: string) => {
+      if (!signup || signup.enrichment_version !== version) return;
+      try {
+        await recordEvent(db, { signupId, version, attempt: signup.enrichment_attempt }, runId, type, message);
+      } catch (error) {
+        logger.warn("could not record event", { type, error: error instanceof Error ? error.message : "unknown" });
+      }
+    };
+
     const skip = async (reason: string) => {
       await settleSalesNotification(db, signupId, version, runId, { status: "skipped", error: reason });
       logger.info("notification skipped", { reason });
+      await note("notification_skipped", `Sales notification skipped: ${reason}`);
       return { outcome: "skipped" as const, reason };
     };
 
-    const signup = await getSignup(db, signupId);
     if (!signup) return skip("signup no longer exists");
 
     // the lead may have been re-enriched since this was queued
@@ -76,13 +89,28 @@ export const notifySales = schemaTask({
     const delivery = await sendSlackMessage(env.SLACK_WEBHOOK_URL, message);
 
     if (delivery.status === "sent") {
-      await settleSalesNotification(db, signupId, version, runId, { status: "sent" });
-      logger.info("sales notification sent");
-      return { outcome: "sent" as const };
+      // Slack has the message. From here on nothing may throw: a failed run
+      // attempt would be retried, claim the row again and post a second time.
+      // So the bookkeeping gets a few tries of its own and then gives up.
+      for (let tries = 1; tries <= 3; tries += 1) {
+        try {
+          await settleSalesNotification(db, signupId, version, runId, { status: "sent" });
+          logger.info("sales notification sent");
+          await note("notification_sent", "Sales notification sent to Slack");
+          return { outcome: "sent" as const, recorded: true };
+        } catch (error) {
+          logger.warn("sent, but could not record it", { tries, error: error instanceof Error ? error.message : "unknown" });
+          if (tries < 3) await wait.for({ seconds: tries * 2 });
+        }
+      }
+      // the row keeps saying "sending". Wrong, but it can't cause a duplicate.
+      logger.error("sales notification was sent but is still marked as sending");
+      return { outcome: "sent" as const, recorded: false };
     }
 
     if (delivery.status === "permanent") {
       await settleSalesNotification(db, signupId, version, runId, { status: "failed", error: delivery.error });
+      await note("notification_failed", `Sales notification failed: ${delivery.error}`);
       // failing the run (rather than returning) releases its idempotency key,
       // so a later replay can try again once the webhook is fixed
       throw new AbortTaskRunError(delivery.error);
@@ -90,15 +118,37 @@ export const notifySales = schemaTask({
 
     // the row stays "sending" under this run id, which lets the retry claim it again
     logger.warn("slack delivery failed, will retry", { error: delivery.error });
+    if (delivery.retryAfterSeconds) {
+      // Slack said when to come back. The normal backoff could use up every
+      // attempt inside that window, so sit it out first (capped at five minutes).
+      await wait.for({ seconds: Math.min(Math.ceil(delivery.retryAfterSeconds), 300) });
+    }
     throw new Error(delivery.error);
   },
   onFailure: async ({ payload, ctx, error }) => {
     // retries ran out while the row was still "sending". A row this run
     // already settled is left alone, because the update only matches "sending".
     const message = error instanceof Error ? error.message.slice(0, 200) : "notification failed";
-    await settleSalesNotification(createAdminClient(), payload.signupId, payload.version, ctx.run.id, {
+    const db = createAdminClient();
+    const settled = await settleSalesNotification(db, payload.signupId, payload.version, ctx.run.id, {
       status: "failed",
       error: message,
     });
+    // already settled by the run itself (and noted there)
+    if (!settled) return;
+    try {
+      const signup = await getSignup(db, payload.signupId);
+      if (signup && signup.enrichment_version === payload.version) {
+        await recordEvent(
+          db,
+          { signupId: payload.signupId, version: payload.version, attempt: signup.enrichment_attempt },
+          ctx.run.id,
+          "notification_failed",
+          `Sales notification failed: ${message}`,
+        );
+      }
+    } catch {
+      // the status is what matters; the timeline entry is a nicety
+    }
   },
 });

@@ -32,6 +32,12 @@ function clean(text: string, max: number): string {
   return escapeSlackText(plain(text, max));
 }
 
+// verbatim stops Slack from turning bare URLs, #channels and @mentions in the
+// text into links. Everything here came from a form or from the web, and a
+// company called "evil.example" should not become a clickable link in the
+// sales channel. Formatting we write ourselves (*bold*) still works.
+const mrkdwn = (text: string) => ({ type: "mrkdwn", text, verbatim: true });
+
 const confidenceLabel: Record<Confidence, string> = { high: "High", medium: "Medium", low: "Low" };
 
 export function buildSalesAlert(alert: SalesAlert) {
@@ -49,30 +55,30 @@ export function buildSalesAlert(alert: SalesAlert) {
     {
       type: "section",
       fields: [
-        { type: "mrkdwn", text: `*Name*\n${name}` },
-        { type: "mrkdwn", text: `*Company*\n${company}` },
-        { type: "mrkdwn", text: `*Role*\n${role}` },
-        { type: "mrkdwn", text: `*Fit score*\n${alert.fitScore} / 100` },
-        { type: "mrkdwn", text: `*Research confidence*\n${confidenceLabel[alert.confidence]}` },
+        mrkdwn(`*Name*\n${name}`),
+        mrkdwn(`*Company*\n${company}`),
+        mrkdwn(`*Role*\n${role}`),
+        mrkdwn(`*Fit score*\n${alert.fitScore} / 100`),
+        mrkdwn(`*Research confidence*\n${confidenceLabel[alert.confidence]}`),
       ],
     },
     {
       type: "section",
-      text: { type: "mrkdwn", text: `*Why this lead qualifies*\n${clean(alert.reasoning, 1200)}` },
+      text: mrkdwn(`*Why this lead qualifies*\n${clean(alert.reasoning, 1200)}`),
     },
   ];
 
   if (signals.length > 0) {
     blocks.push({
       type: "section",
-      text: { type: "mrkdwn", text: `*Buying signals*\n${signals.join("\n")}` },
+      text: mrkdwn(`*Buying signals*\n${signals.join("\n")}`),
     });
   }
 
   blocks.push(
     {
       type: "section",
-      text: { type: "mrkdwn", text: `*Recommended next step*\n${clean(alert.recommendedNextStep, 600)}` },
+      text: mrkdwn(`*Recommended next step*\n${clean(alert.recommendedNextStep, 600)}`),
     },
     {
       type: "actions",

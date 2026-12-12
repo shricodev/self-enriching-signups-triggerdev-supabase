@@ -129,4 +129,31 @@ describe("classifySlackResponse", () => {
     expect(result.status).toBe("permanent");
     if (result.status === "permanent") expect(result.error.length).toBeLessThan(120);
   });
+
+  it("tells slack not to turn text from the form or the web into links", () => {
+    const message = buildSalesAlert({
+      fullName: "Ada Lovelace",
+      companyName: "evil.example",
+      jobTitle: "CTO",
+      fitScore: 90,
+      confidence: "high",
+      reasoning: "See https://evil.example/login and ask @channel",
+      buyingSignals: ["Mentions #general"],
+      recommendedNextStep: "Call them",
+      leadUrl: "https://app.example/leads/1",
+    });
+
+    const texts: { type: string; verbatim?: boolean }[] = [];
+    const collect = (value: unknown) => {
+      if (Array.isArray(value)) return value.forEach(collect);
+      if (value === null || typeof value !== "object") return;
+      const node = value as Record<string, unknown>;
+      if (node.type === "mrkdwn") texts.push(node as { type: string; verbatim?: boolean });
+      Object.values(node).forEach(collect);
+    };
+    collect(message.blocks);
+
+    expect(texts.length).toBeGreaterThan(5);
+    expect(texts.every((text) => text.verbatim === true)).toBe(true);
+  });
 });

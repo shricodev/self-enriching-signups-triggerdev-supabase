@@ -4,9 +4,21 @@ import { runs } from "@trigger.dev/sdk";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/auth";
-import { getSignup, requestEnrichmentRetry } from "@/lib/leads/repository";
-import { retryEnrichment, type RetryMode, type RetryOutcome, type RunState } from "@/lib/leads/retry";
-import { triggerEnrichment } from "@/lib/leads/trigger-enrichment";
+import {
+  getSalesNotification,
+  getSignup,
+  releaseSalesNotification,
+  requestEnrichmentRetry,
+} from "@/lib/leads/repository";
+import {
+  resendNotification,
+  retryEnrichment,
+  type ResendOutcome,
+  type RetryMode,
+  type RetryOutcome,
+  type RunState,
+} from "@/lib/leads/retry";
+import { triggerEnrichment, triggerSalesNotification } from "@/lib/leads/trigger-enrichment";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 const inputSchema = z.object({
@@ -61,5 +73,40 @@ export async function retryLeadEnrichment(input: {
   );
 
   revalidatePath(`/leads/${parsed.data.signupId}`);
+  return result;
+}
+
+export type ResendActionResult = ResendOutcome | { ok: false; reason: "unauthorized" | "invalid" };
+
+// Sends the Slack alert for a lead whose notification is queued, failed or
+// stuck. Never repeats research.
+export async function resendLeadNotification(signupId: string): Promise<ResendActionResult> {
+  const session = await getAdminSession();
+  if (session.status !== "admin") return { ok: false, reason: "unauthorized" };
+
+  const parsed = z.uuid().safeParse(signupId);
+  if (!parsed.success) return { ok: false, reason: "invalid" };
+
+  const db = createAdminClient();
+  const result = await resendNotification(
+    {
+      getNotification: async (id) => {
+        const signup = await getSignup(db, id);
+        if (!signup) return null;
+        const notification = await getSalesNotification(db, id, signup.enrichment_version);
+        return notification
+          ? { version: notification.enrichment_version, status: notification.status, runId: notification.trigger_run_id }
+          : null;
+      },
+      getRunState,
+      releaseNotification: (id, version, runId) => releaseSalesNotification(db, id, version, runId),
+      triggerNotification: async (ref) => {
+        await triggerSalesNotification(ref);
+      },
+    },
+    parsed.data,
+  );
+
+  revalidatePath(`/leads/${parsed.data}`);
   return result;
 }

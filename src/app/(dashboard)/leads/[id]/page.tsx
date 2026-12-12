@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { z } from "zod";
 import { ClassificationBadge, NotificationBadge, StatusBadge } from "@/components/leads/badges";
 import { LiveRefresh } from "@/components/leads/live-refresh";
+import { ResendNotification } from "@/components/leads/resend-notification";
 import {
   CompanySection,
   PersonSection,
@@ -17,7 +18,7 @@ import { enrichmentSchema, enrichmentUsageSchema } from "@/lib/ai/schemas";
 import { requireAdmin } from "@/lib/auth";
 import { formatDateTime, formatDuration, hostnameOf, safeHref } from "@/lib/format";
 import { getLeadDetails, type EnrichmentRunRow } from "@/lib/leads/repository";
-import { isStalled } from "@/lib/leads/retry";
+import { canResendNotification, isStalled } from "@/lib/leads/retry";
 
 export const metadata: Metadata = { title: "Lead" };
 
@@ -112,8 +113,8 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
   const website = safeHref(signup.company_website);
   const runUrl = safeHref(currentRun?.trigger_run_url);
   const sources = [...(enrichment?.person?.sources ?? []), ...(enrichment?.company?.sources ?? [])];
-  // an earlier result is still on the row while a re-run is in flight
-  const showingPrevious = enrichment !== null && (status === "pending" || status === "processing");
+  // an earlier result stays on the row while a re-run is in flight, and after one fails
+  const showingPrevious = enrichment !== null && (status === "pending" || status === "processing" || status === "failed");
 
   return (
     <div className="grid gap-6">
@@ -173,7 +174,11 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
         </Banner>
       ) : null}
       {showingPrevious ? (
-        <p className="text-sm text-muted-foreground">Showing the result of the previous enrichment until the new one finishes.</p>
+        <p className="text-sm text-muted-foreground">
+          {status === "failed"
+            ? "Showing the result of the last enrichment that finished."
+            : "Showing the result of the previous enrichment until the new one finishes."}
+        </p>
       ) : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -314,14 +319,19 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
 
           <Section title="Sales notification">
             {notification ? (
-              <dl>
-                <Row label="Slack">
-                  <NotificationBadge status={notification.status} />
-                </Row>
-                {notification.sent_at ? <Row label="Sent">{formatDateTime(notification.sent_at)}</Row> : null}
-                {notification.attempts > 0 ? <Row label="Attempts">{notification.attempts}</Row> : null}
-                {notification.error ? <Row label="Detail">{notification.error}</Row> : null}
-              </dl>
+              <>
+                <dl>
+                  <Row label="Slack">
+                    <NotificationBadge status={notification.status} />
+                  </Row>
+                  {notification.sent_at ? <Row label="Sent">{formatDateTime(notification.sent_at)}</Row> : null}
+                  {notification.attempts > 0 ? <Row label="Attempts">{notification.attempts}</Row> : null}
+                  {notification.error ? <Row label="Detail">{notification.error}</Row> : null}
+                </dl>
+                {canResendNotification(notification.status) ? (
+                  <ResendNotification signupId={signup.id} status={notification.status} />
+                ) : null}
+              </>
             ) : (
               <p className="text-sm text-muted-foreground">
                 {status === "completed" || status === "partial"
