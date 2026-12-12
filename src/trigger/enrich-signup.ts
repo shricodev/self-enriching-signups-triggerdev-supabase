@@ -320,14 +320,26 @@ export const enrichSignup = schemaTask({
   // for crashed or cancelled runs, which is why the dashboard can also recover
   // a signup by asking Trigger.dev what happened to its run.
   onFailure: async ({ payload, ctx, error }) => {
-    const db = createAdminClient();
     const message = error instanceof Error ? error.message.replace(/\s+/g, " ").slice(0, 200) : "enrichment failed";
-    const failed = await failEnrichment(db, payload, ctx.run.id, message);
-    if (failed.outcome !== "failed") return;
-    try {
-      await recordEvent(db, payload, ctx.run.id, "failed", `Enrichment failed: ${message}`);
-    } catch {
-      // the status is what matters; the timeline entry is a nicety
-    }
+    await markFailed(payload, ctx.run.id, message);
+  },
+  // Only called when the run is cancelled while its code is executing. A run
+  // cancelled while it waits on the research tasks is suspended and gets no
+  // hook at all; that row stays "processing" until someone restarts the lead.
+  onCancel: async ({ payload, ctx }) => {
+    await markFailed(payload, ctx.run.id, "The run was cancelled in Trigger.dev before it finished.");
   },
 });
+
+// Guarded like every other write: it does nothing if this run no longer owns
+// the attempt, or the attempt already finished.
+async function markFailed(ref: AttemptRef, runId: string, message: string) {
+  const db = createAdminClient();
+  const failed = await failEnrichment(db, ref, runId, message);
+  if (failed.outcome !== "failed") return;
+  try {
+    await recordEvent(db, ref, runId, "failed", `Enrichment failed: ${message}`);
+  } catch {
+    // the status is what matters; the timeline entry is a nicety
+  }
+}
