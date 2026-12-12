@@ -49,9 +49,19 @@ export function useRealtimeLeads(initialLeads: LeadListItem[], initialStats: Lea
     };
 
     const refreshAll = async () => {
+      const started = (readCounter += 1);
       try {
         const next = await listLeads(supabase);
-        if (active) setLeads(next);
+        if (!active) return;
+        setLeads((current) => {
+          // rows read individually after this list was requested are newer than
+          // what the list says about them
+          const newer = current.filter((lead) => (latestRead.current.get(lead.id) ?? 0) > started);
+          if (newer.length === 0) return next;
+          const byId = new Map(newer.map((lead) => [lead.id, lead]));
+          const listed = new Set(next.map((lead) => lead.id));
+          return [...newer.filter((lead) => !listed.has(lead.id)), ...next.map((lead) => byId.get(lead.id) ?? lead)];
+        });
       } catch {
         // same: stale is better than empty
       }
