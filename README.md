@@ -280,7 +280,7 @@ Production has its own webhook endpoint URL and secret. Generate the secret ther
   limit 20;
   ```
 
-  A 401 or 403 means the `Authorization` header doesn't match the endpoint's secret. Supabase keeps these rows for a few hours.
+  A 400 with `{"error":"Bad request"}` means the `Authorization` header is missing or doesn't match the endpoint's secret. Supabase keeps these rows for a few hours.
 - The Trigger.dev Webhooks page. A delivery marked as filtered didn't match the subscriber's filter (for example, the row wasn't inserted as `pending`).
 - Whether `pnpm trigger:dev` is running. Dev runs expire if the worker stays offline.
 
