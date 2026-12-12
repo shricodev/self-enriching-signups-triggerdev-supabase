@@ -7,7 +7,6 @@ const emptyToUndefined = (value: unknown) =>
   typeof value === "string" && value.trim() === "" ? undefined : value;
 
 const required = z.string().trim().min(1);
-const optional = z.preprocess(emptyToUndefined, z.string().trim().optional());
 
 function parse<T extends z.ZodType>(schema: T, values: Record<string, unknown>, scope: string): z.infer<T> {
   const result = schema.safeParse(values);
@@ -46,15 +45,43 @@ export function getDatabaseEnv() {
   return parse(databaseSchema, process.env, "database");
 }
 
-const taskSchema = z.object({
-  NEXT_PUBLIC_APP_URL: z.preprocess(emptyToUndefined, z.url().default("http://localhost:3000")),
+const aiSchema = z.object({
   ANTHROPIC_API_KEY: required,
   ANTHROPIC_MODEL: z.preprocess(emptyToUndefined, z.string().trim().default("claude-opus-5-5")),
-  EXA_API_KEY: required,
-  SLACK_WEBHOOK_URL: optional,
+});
+
+// research-person, research-company and the qualification step in enrich-signup
+export function getAiEnv() {
+  return parse(aiSchema, process.env, "ai");
+}
+
+const exaSchema = z.object({ EXA_API_KEY: required });
+
+export function getExaEnv() {
+  return parse(exaSchema, process.env, "exa");
+}
+
+const qualificationSchema = z.object({
   HOT_LEAD_THRESHOLD: z.preprocess(emptyToUndefined, z.coerce.number().int().min(51).max(100).default(80)),
 });
 
-export function getTaskEnv() {
-  return parse(taskSchema, process.env, "task");
+export function getQualificationEnv() {
+  return parse(qualificationSchema, process.env, "qualification");
+}
+
+const notificationSchema = z.object({
+  NEXT_PUBLIC_APP_URL: z.preprocess(emptyToUndefined, z.url().default("http://localhost:3000")),
+  // optional: without it notifications are recorded as skipped
+  SLACK_WEBHOOK_URL: z.preprocess(emptyToUndefined, z.url().optional()),
+});
+
+export function getNotificationEnv() {
+  return parse(notificationSchema, process.env, "notification");
+}
+
+// Base URL of the Trigger.dev dashboard, for run links. Only needs changing
+// when self-hosting.
+export function getTriggerDashboardUrl() {
+  const value = process.env.TRIGGER_DASHBOARD_URL?.trim();
+  return (value || "https://cloud.trigger.dev").replace(/\/+$/, "");
 }

@@ -232,6 +232,15 @@ export const researchUsageSchema = z.object({
 });
 export type ResearchUsage = z.infer<typeof researchUsageSchema>;
 
+// What one attempt spent, per step. A step that reused stored research spent
+// nothing in this attempt and stays null.
+export const enrichmentUsageSchema = z.object({
+  person: researchUsageSchema.nullable(),
+  company: researchUsageSchema.nullable(),
+  qualification: z.object({ inputTokens: z.number(), outputTokens: z.number(), steps: z.number() }).nullable(),
+});
+export type EnrichmentUsage = z.infer<typeof enrichmentUsageSchema>;
+
 // Qualification. The model points at findings by name instead of citing
 // sources again, so a criterion can only be as well supported as the research.
 
