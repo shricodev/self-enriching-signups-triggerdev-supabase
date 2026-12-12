@@ -28,7 +28,7 @@ flowchart TD
 2. A Supabase Database Webhook on `INSERT` posts the row to a Trigger.dev webhook endpoint.
 3. `signup-inserted` (the webhook subscriber) checks the event and triggers `enrich-signup`.
 4. `enrich-signup` claims the attempt in Postgres, then runs `research-person` and `research-company` in parallel and waits for both. While it waits it is checkpointed and uses no compute.
-5. Each research task is a bounded agent: Claude (through the Vercel AI SDK) calls four read-only Exa tools, then a second call extracts structured findings. Every finding cites a retrieved source by id and a quote; code checks the quote against the retrieved text before anything is stored.
+5. Each research task is a bounded agent: Claude (through the Vercel AI SDK) calls four read-only Exa tools, then the collected sources are turned into structured findings. That extraction is two parallel requests, each for half of the schema: Claude rejects the full schema as one structured output ("the compiled grammar is too large"). Every finding cites a retrieved source by id and a quote; code checks the quote against the retrieved text before anything is stored.
 6. Claude scores four criteria from the findings. The overall score, research confidence and classification are calculated in TypeScript.
 7. The result is written back through a SQL function that only succeeds if this run still owns the attempt.
 8. Hot leads get a row in `sales_notifications`, and `notify-sales` posts to Slack.
@@ -55,6 +55,18 @@ Enforced in code (`src/config/research.ts`), not only in the prompt:
 - 3 page retrievals per task, only for sources a search returned or pages on the signup's company domain
 - 8 model steps per task
 
+### Observed usage
+
+From three real enrichments with `claude-opus-5-5` in December 2026. These are measurements from a handful of runs, not a pricing estimate:
+
+| | Input tokens | Output tokens | Exa searches | Exa cost reported by the API |
+| --- | --- | --- | --- | --- |
+| Person research | 24k to 45k | 2k to 3k | 1 to 2 | $0.007 to $0.014 |
+| Company research | 85k to 107k | 10k | 4 to 5 | $0.028 to $0.035 |
+| Qualification | 7k | 1.5k | none | none |
+
+An enrichment took 100 to 110 seconds end to end, with both research tasks running in parallel. No run needed a page retrieval; the search results carried enough text. Input tokens dominate because each model step and both extraction requests read the collected sources again. The attempt's usage is stored in `enrichment_runs.usage` and shown on the lead page.
+
 ### Scoring
 
 The ideal customer profile is in `src/config/ideal-customer-profile.ts`: software companies of roughly 20 to 500 people, with engineering teams and a need for background jobs or workflow orchestration.
@@ -70,6 +82,8 @@ The ideal customer profile is in `src/config/ideal-customer-profile.ts`: softwar
 - Coverage is the share of the weights that is backed by evidence. Under 60% no score is shown and the lead is `needs_review`.
 - `hot` needs a score of at least `HOT_LEAD_THRESHOLD` (80), at least 80% coverage, medium or high research confidence, a complete enrichment and at least one finding from a source other than the company's own site. A high score that misses any of those is `needs_review`.
 - `warm` is 50 up to the threshold, `cold` is below 50.
+- The model also reports contradictions between findings and marks each as material or not. A material one (the form names one employer and the profile shows another) makes the lead `needs_review` at any score. The others are listed on the lead page as worth checking.
+- The four criterion scores come from the model, so re-evaluating the same research can move the total by a few points.
 
 ## Stack
 
@@ -141,7 +155,7 @@ select id from auth.users where email = 'you@example.com';
 
 Signing in is not enough to see leads. Row level security only returns rows to users in `private.dashboard_admins`, and that check happens in Postgres, so it also applies to Realtime and to anyone calling the API directly with the publishable key.
 
-**Database Webhooks.** Enable them under Integrations > Database Webhooks if your project hasn't used them before. The webhook itself is created in step 5, once Trigger.dev has given you a URL.
+**Database Webhooks.** Install the integration under Integrations > Database Webhooks if your project hasn't used it before. The webhook itself is created in step 5, once Trigger.dev has given you a URL.
 
 ### 4. Trigger.dev
 
