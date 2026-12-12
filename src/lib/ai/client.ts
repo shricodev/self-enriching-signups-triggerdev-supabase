@@ -25,7 +25,8 @@ export function toModelError(error: unknown): Error {
 
   if (APICallError.isInstance(error)) {
     const status = error.statusCode;
-    const message = `anthropic responded ${status ?? "with no status"}`;
+    const type = providerErrorType(error.responseBody);
+    const message = `anthropic responded ${status ?? "with no status"}${type ? ` (${type})` : ""}`;
     // 408, 409, 429 and 5xx are worth another attempt; other 4xx never succeed as sent
     const retryable = status === undefined || status === 408 || status === 409 || status === 429 || status >= 500;
     return retryable ? new Error(message) : new PermanentError(message);
@@ -37,6 +38,18 @@ export function toModelError(error: unknown): Error {
 
   const name = error instanceof Error ? error.name : "unknown error";
   return new Error(`model call failed: ${name}`);
+}
+
+// The error type only (invalid_request_error, overloaded_error, ...), which
+// says what kind of failure it was without repeating anything from the request.
+function providerErrorType(body: string | undefined): string | null {
+  if (!body) return null;
+  try {
+    const type: unknown = (JSON.parse(body) as { error?: { type?: unknown } }).error?.type;
+    return typeof type === "string" && /^[a-z_]{1,40}$/.test(type) ? type : null;
+  } catch {
+    return null;
+  }
 }
 
 // Claude declining to answer comes back as a normal response, not an error.
