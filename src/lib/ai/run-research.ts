@@ -14,7 +14,13 @@ type ResearchOptions<TSchema extends z.ZodType, TResult> = {
   companyDomain: string | null;
   tools: (context: ResearchContext) => ToolSet;
   gather: { instructions: string; prompt: string };
-  extract: { instructions: string; schema: TSchema; prompt: (sources: Source[], notes: string) => string };
+  extract: {
+    instructions: string;
+    schema: TSchema;
+    // the schema split into pieces small enough for one request each
+    parts: z.ZodType[];
+    prompt: (sources: Source[], notes: string) => string;
+  };
   // turns the model's output into the stored result, checking every citation
   resolve: (extraction: z.infer<TSchema>, registry: SourceRegistry) => TResult;
   // the result when the searches found nothing at all
@@ -68,15 +74,17 @@ export async function runResearch<TSchema extends z.ZodType, TResult>(
     return { research: options.empty(registry, "The searches returned no results."), usage: usage() };
   }
 
-  const extracted = await extractFindings({
-    model,
-    instructions: options.extract.instructions,
-    prompt: options.extract.prompt(sources, gathered.notes),
-    schema: options.extract.schema,
-  });
+  const prompt = options.extract.prompt(sources, gathered.notes);
+  const parts = await Promise.all(
+    options.extract.parts.map((schema) =>
+      extractFindings({ model, instructions: options.extract.instructions, prompt, schema }),
+    ),
+  );
+  // the parts don't overlap, and together they must add up to the whole schema
+  const extraction = options.extract.schema.parse(Object.assign({}, ...parts.map((part) => part.output)));
 
   return {
-    research: options.resolve(extracted.output, registry),
-    usage: usage(addUsage(gathered.usage, extracted.usage)),
+    research: options.resolve(extraction, registry),
+    usage: usage(parts.reduce((total, part) => addUsage(total, part.usage), gathered.usage)),
   };
 }

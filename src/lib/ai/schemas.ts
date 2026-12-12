@@ -122,6 +122,15 @@ export const personExtractionSchema = z.object({
 });
 export type PersonExtraction = z.infer<typeof personExtractionSchema>;
 
+// Claude compiles an output schema into a grammar and rejects the request when
+// that grammar gets too big (400, "The compiled grammar is too large"). Both
+// extraction schemas are over the limit as a whole and under it in halves, so
+// each is asked for in two requests over the same sources and merged.
+export const personExtractionParts = [
+  personExtractionSchema.pick({ identity: true, jobTitle: true, department: true, seniority: true, summary: true }),
+  personExtractionSchema.pick({ profiles: true, experience: true, publicWork: true }),
+];
+
 export const personResearchSchema = z.object({
   identity: z.object({
     status: identityStatusSchema,
@@ -195,6 +204,24 @@ export const companyExtractionSchema = z.object({
   ),
 });
 export type CompanyExtraction = z.infer<typeof companyExtractionSchema>;
+
+export const companyExtractionParts = [
+  companyExtractionSchema.pick({
+    match: true,
+    overview: true,
+    industry: true,
+    employeeRange: true,
+    businessModel: true,
+    engineeringPresence: true,
+  }),
+  companyExtractionSchema.pick({
+    products: true,
+    technologies: true,
+    recentDevelopments: true,
+    hiring: true,
+    needSignals: true,
+  }),
+];
 
 export const companyResearchSchema = z.object({
   match: z.object({

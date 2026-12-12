@@ -9,7 +9,7 @@ import {
   personResearchPrompt,
 } from "@/lib/ai/prompts";
 import { runResearch } from "@/lib/ai/run-research";
-import { personExtractionSchema } from "@/lib/ai/schemas";
+import { personExtractionParts, personExtractionSchema } from "@/lib/ai/schemas";
 import { createGetPageContentsTool } from "@/lib/ai/tools/get-page-contents";
 import { createSearchPersonTool } from "@/lib/ai/tools/search-person";
 import { createSearchWebTool } from "@/lib/ai/tools/search-web";
@@ -57,6 +57,7 @@ export const researchPerson = schemaTask({
         extract: {
           instructions: personExtractionInstructions(),
           schema: personExtractionSchema,
+          parts: personExtractionParts,
           prompt: (sources, notes) => personExtractionPrompt(promptInput, sources, notes),
         },
         resolve: (extraction, registry) => resolvePersonResearch(extraction, registry, subject),

@@ -9,7 +9,7 @@ import {
   companyResearchPrompt,
 } from "@/lib/ai/prompts";
 import { runResearch } from "@/lib/ai/run-research";
-import { companyExtractionSchema } from "@/lib/ai/schemas";
+import { companyExtractionParts, companyExtractionSchema } from "@/lib/ai/schemas";
 import { createGetPageContentsTool } from "@/lib/ai/tools/get-page-contents";
 import { createSearchCompanyTool } from "@/lib/ai/tools/search-company";
 import { createSearchWebTool } from "@/lib/ai/tools/search-web";
@@ -53,6 +53,7 @@ export const researchCompany = schemaTask({
         extract: {
           instructions: companyExtractionInstructions(),
           schema: companyExtractionSchema,
+          parts: companyExtractionParts,
           prompt: (sources, notes) => companyExtractionPrompt(promptInput, sources, notes),
         },
         resolve: (extraction, registry) => resolveCompanyResearch(extraction, registry, subject),
