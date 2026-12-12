@@ -134,6 +134,10 @@ export function classifyLead(input: ClassificationInput): ClassificationResult {
   return { classification: "cold", reasons: [`Score of ${score} is below ${thresholds.warm}.`] };
 }
 
-export function shouldNotifySales(lead: { classification: Classification; status: "completed" | "partial" }): boolean {
+// Sales only hear about hot leads whose enrichment finished in full.
+export function shouldNotifySales(lead: {
+  classification: Classification;
+  status: "pending" | "processing" | "completed" | "partial" | "failed";
+}): boolean {
   return lead.classification === "hot" && lead.status === "completed";
 }
