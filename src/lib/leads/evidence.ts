@@ -17,7 +17,7 @@ const MAX_EVIDENCE_PER_FINDING = 3;
 // Shortest quote worth trusting. Below this a "quote" matches almost any page.
 // It can't be much higher: the structured lines Exa returns for people and
 // companies are short ("Employees: 120"), and those are often the best evidence.
-export const MIN_QUOTE_LENGTH = 10;
+const MIN_QUOTE_LENGTH = 10;
 const MIN_SEGMENT_LENGTH = 8;
 
 function canonicalUrl(url: string): string {

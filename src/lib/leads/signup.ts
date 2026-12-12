@@ -41,7 +41,7 @@ export const signupSchema = z.object({
     ),
 });
 
-export type SignupInput = z.infer<typeof signupSchema>;
+type SignupInput = z.infer<typeof signupSchema>;
 
 export type SignupFieldErrors = Partial<Record<keyof SignupInput, string>>;
 

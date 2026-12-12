@@ -50,7 +50,7 @@ export function StatusBadge({ status, stalled }: { status: EnrichmentStatus; sta
   );
 }
 
-export const classificationLabels: Record<Classification, { label: string; tone: Tone }> = {
+const classificationLabels: Record<Classification, { label: string; tone: Tone }> = {
   hot: { label: "Hot", tone: "red" },
   warm: { label: "Warm", tone: "amber" },
   cold: { label: "Cold", tone: "blue" },

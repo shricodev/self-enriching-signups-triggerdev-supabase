@@ -11,7 +11,7 @@ export type Db = SupabaseClient<Database>;
 
 export type SignupRow = Tables<"signups">;
 export type EnrichmentRunRow = Tables<"enrichment_runs">;
-export type EnrichmentEventRow = Tables<"enrichment_events">;
+type EnrichmentEventRow = Tables<"enrichment_events">;
 export type SalesNotificationRow = Tables<"sales_notifications">;
 export type EnrichmentStatus = Enums<"enrichment_status">;
 export type NotificationStatus = Enums<"notification_status">;
@@ -20,7 +20,7 @@ export type AttemptRef = { signupId: string; version: number; attempt: number };
 
 // Postgres errors can quote row values, so only the code and the operation
 // name leave this module.
-export class DatabaseError extends Error {
+class DatabaseError extends Error {
   constructor(operation: string, code: string | undefined) {
     super(`database ${operation} failed${code ? ` (${code})` : ""}`);
     this.name = "DatabaseError";
@@ -35,6 +35,9 @@ const asJson = (value: unknown) => value as Json;
 
 const outcomeSchema = z.looseObject({ outcome: z.string() });
 
+// The state functions are ours and return the shapes typed below. Only the
+// discriminant is checked here; the research they carry is parsed with its
+// own schema by the caller before it is used.
 function parseOutcome<T extends { outcome: string }>(operation: string, data: unknown): T {
   const result = outcomeSchema.safeParse(data);
   if (!result.success) throw new DatabaseError(operation, "unexpected response");
@@ -114,7 +117,6 @@ export async function saveResearch(
   // manual retry abandoned the attempt is still worth keeping for the record
   check(`save ${kind} research`, error);
 }
-
 
 export async function recordEvent(db: Db, ref: AttemptRef, runId: string, type: string, message: string) {
   const { error } = await db.from("enrichment_events").insert({
@@ -287,7 +289,7 @@ export async function releaseSalesNotification(
 
 // Dashboard reads. The enrichment JSONB is left out of the list on purpose: it
 // is large, and the table doesn't show any of it.
-export const leadListColumns =
+const leadListColumns =
   "id, full_name, email, company_name, job_title, fit_score, classification, research_confidence, enrichment_status, enrichment_version, enrichment_attempt, trigger_run_id, created_at, updated_at" as const;
 
 export type LeadListItem = Pick<

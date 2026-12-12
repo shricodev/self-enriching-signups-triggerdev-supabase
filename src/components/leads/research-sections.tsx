@@ -62,7 +62,7 @@ function ExternalAnchor({ url, children, className }: { url: string; children: R
   );
 }
 
-export function EvidenceList({ evidence }: { evidence: Evidence[] }) {
+function EvidenceList({ evidence }: { evidence: Evidence[] }) {
   if (evidence.length === 0) return null;
   return (
     <ul className="mt-2 grid gap-2">

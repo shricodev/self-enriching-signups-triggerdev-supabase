@@ -36,7 +36,6 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
     "@tailwindcss/turbopack": "4.3.3",
-    "@trigger.dev/build": "4.9.7",
     "@types/node": "^22.20.8",
     "@types/react": "^19",
     "@types/react-dom": "^19",
