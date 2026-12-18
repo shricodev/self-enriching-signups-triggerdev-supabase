@@ -29,7 +29,7 @@ export function personResearchInstructions(limits: ResearchLimits): string {
 Your job in this phase is to find sources, not to write a report.
 
 1. Find the person's professional profile with searchPerson. Several people usually share a name. A profile only counts as this person if it also matches the company they gave (employer name or company domain). Do not assume the first result is right.
-2. If the profile is thin, use searchWeb for supporting material: the company's team page, articles or talks by the person, especially about infrastructure, background jobs, workflow orchestration, distributed systems or developer tooling.
+2. If the profile is thin, use searchWeb for supporting material: the company's team page, articles or talks by the person, especially about what this product is for.
 3. Use getPageContents only when an excerpt is too short to confirm something that matters.
 
 Limits: at most ${limits.maxSearches} searches and ${limits.maxContentRetrievals} page fetches in total. The tools refuse anything beyond that. Stop as soon as you can tell who the person is and what they do, or as soon as it is clear the sources can't settle it. An unresolved identity is an acceptable result; guessing is not.
@@ -122,7 +122,7 @@ Your job in this phase is to find sources, not to write a report.
    - roughly how many people work there
    - whether it has an engineering team, and what that team has written about (engineering blog, documentation, open source)
    - technologies it says it uses
-   - open engineering roles, especially ones that mention background jobs, queues, asynchronous processing, workflows, distributed systems or reliability
+   - open engineering and product roles, especially ones that mention what this product is for
    - recent announcements
    Restricting searchWeb to the company's own domain is a good way to find its blog and careers page.
 3. Use getPageContents only when an excerpt is too short to confirm something that matters.
@@ -162,7 +162,7 @@ Specific fields:
 - employeeRange: pick the bucket the source supports. A headcount from a profile or directory is "estimated" unless the company states it itself.
 - engineeringPresence: what the sources show about the engineering team (blog, docs, open source, open roles). Null if nothing shows one.
 - hiring: only roles a source actually lists. In relevance, say what the posting mentions that relates to ${productTopics}, or that it mentions nothing relevant.
-- needSignals: evidence that the company has work this product is for. Use basis "verified" only when a source states the need or describes the work (for example a job post about background job reliability, or a blog post about their queue). Use "inferred" when you are concluding it. Hiring backend engineers is not, by itself, a sign that a company wants to buy anything.
+- needSignals: evidence that the company has work this product is for. Use basis "verified" only when a source states the need or describes the work (for example a job post for that kind of work, or a blog post about how they do it today). Use "inferred" when you are concluding it. Hiring backend engineers is not, by itself, a sign that a company wants to buy anything.
 
 ${untrustedDataRules}`;
 }

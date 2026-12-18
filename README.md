@@ -69,7 +69,7 @@ An enrichment took 100 to 110 seconds end to end, with both research tasks runni
 
 ### Scoring
 
-The ideal customer profile is in `src/config/ideal-customer-profile.ts`: software companies of roughly 20 to 500 people, with engineering teams and a need for background jobs or workflow orchestration.
+The signups belong to Larkspur AI, a company made up for this example that sells a call notes API. Its ideal customer profile is in `src/config/ideal-customer-profile.ts`: software companies of roughly 20 to 500 people that build products around customer calls and want notes, summaries and action items from them. Replace it with your own.
 
 | Criterion | Weight |
 | --- | --- |
