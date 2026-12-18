@@ -15,12 +15,12 @@
     "db:types": "supabase gen types typescript --remote --schema public > src/lib/supabase/database.types.ts"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.120",
+    "@ai-sdk/anthropic": "^4.0.125",
     "@base-ui/react": "^1.9.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.0",
-    "@trigger.dev/sdk": "4.9.7",
-    "ai": "^7.1.5",
+    "@trigger.dev/sdk": "4.9.10",
+    "ai": "^7.1.15",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "exa-js": "^2.30.0",
@@ -43,7 +43,7 @@
     "eslint-config-next": "16.5.1",
     "supabase": "^3.6.0",
     "tailwindcss": "4.3.3",
-    "trigger.dev": "4.9.7",
+    "trigger.dev": "4.9.10",
     "typescript": "^5",
     "vitest": "^5.1.2"
   },
