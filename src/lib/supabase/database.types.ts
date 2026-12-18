@@ -149,6 +149,7 @@ export type Database = {
           updated_at: string
           wait_token_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           decided_at?: string | null
