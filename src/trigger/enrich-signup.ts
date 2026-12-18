@@ -1,4 +1,4 @@
-import { AbortTaskRunError, batch, idempotencyKeys, logger, metadata, schemaTask } from "@trigger.dev/sdk";
+import { AbortTaskRunError, batch, logger, metadata, schemaTask } from "@trigger.dev/sdk";
 import { z } from "zod";
 import { enrichmentConcurrency } from "@/config/research";
 import { PermanentError } from "@/lib/ai/client";
@@ -15,22 +15,20 @@ import {
 } from "@/lib/ai/schemas";
 import { getQualificationEnv, getTriggerDashboardUrl } from "@/lib/env";
 import { getCompanyDomain, getEmailDomain, isPersonalEmailDomain } from "@/lib/leads/email";
-import { notificationKey, researchKey, signupTag } from "@/lib/leads/keys";
+import { researchKey, signupTag } from "@/lib/leads/keys";
 import { buildQualification } from "@/lib/leads/qualification";
 import {
   claimEnrichment,
   completeEnrichment,
   failEnrichment,
-  getSalesNotification,
   recordEvent,
   saveResearch,
   setEnrichmentStage,
   type AttemptRef,
-  type Db,
 } from "@/lib/leads/repository";
 import { shouldNotifySales } from "@/lib/leads/scoring";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { notifySales } from "./notify-sales";
+import { dispatchNotification, dispatchReview, globalKey } from "./dispatch";
 import { researchCompany } from "./research-company";
 import { researchPerson } from "./research-person";
 
@@ -53,26 +51,6 @@ function describeChildError(error: unknown): string {
   return message.replace(/\s+/g, " ").slice(0, 200);
 }
 
-async function globalKey(key: string) {
-  // the default scope ties a key to the triggering run; these have to hold
-  // across runs, since a replayed webhook arrives as a different run
-  return idempotencyKeys.create(key, { scope: "global" });
-}
-
-// Sends the alert for a notification row that is waiting. Called after the
-// result is written, and again whenever a finished attempt is re-entered, so
-// a run that died between writing and triggering still gets its alert out.
-async function dispatchNotification(db: Db, ref: AttemptRef): Promise<boolean> {
-  const notification = await getSalesNotification(db, ref.signupId, ref.version);
-  if (!notification || (notification.status !== "pending" && notification.status !== "failed")) return false;
-
-  await notifySales.trigger(
-    { signupId: ref.signupId, version: ref.version },
-    { idempotencyKey: await globalKey(notificationKey(ref)), tags: [signupTag(ref.signupId)] },
-  );
-  return true;
-}
-
 export const enrichSignup = schemaTask({
   id: "enrich-signup",
   schema: payloadSchema,
@@ -91,7 +69,8 @@ export const enrichSignup = schemaTask({
     if (claim.outcome === "already_done") {
       // a replayed or redelivered webhook lands here: nothing is researched again
       const notificationQueued = await dispatchNotification(db, ref);
-      return { outcome: claim.outcome, status: claim.status, notificationQueued };
+      const reviewQueued = await dispatchReview(db, ref);
+      return { outcome: claim.outcome, status: claim.status, notificationQueued, reviewQueued };
     }
     if (claim.outcome !== "claimed") {
       // in_progress: another run owns it. stale: the signup moved on. not_found: it was deleted.
@@ -314,7 +293,17 @@ export const enrichSignup = schemaTask({
     const notificationQueued = await dispatchNotification(db, ref);
     if (notificationQueued) await note("notification_queued", "Queued a sales notification for a hot lead");
 
-    return { outcome: status, classification: qualification.classification, score: qualification.score, notificationQueued };
+    // needs_review is the agent saying it can't tell. A person decides, in
+    // a run of its own that can wait for days.
+    const reviewQueued = await dispatchReview(db, ref);
+
+    return {
+      outcome: status,
+      classification: qualification.classification,
+      score: qualification.score,
+      notificationQueued,
+      reviewQueued,
+    };
   },
   // only reached once Trigger.dev has given up on the run. It is not called
   // for crashed or cancelled runs, which is why the dashboard can also recover

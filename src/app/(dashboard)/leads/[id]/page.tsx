@@ -14,10 +14,11 @@ import {
   SourcesSection,
 } from "@/components/leads/research-sections";
 import { RetryControls } from "@/components/leads/retry-controls";
+import { ReviewControls } from "@/components/leads/review-controls";
 import { enrichmentSchema, enrichmentUsageSchema } from "@/lib/ai/schemas";
 import { requireAdmin } from "@/lib/auth";
 import { formatDateTime, formatDuration, hostnameOf, safeHref } from "@/lib/format";
-import { getLeadDetails, type EnrichmentRunRow } from "@/lib/leads/repository";
+import { getLeadDetails, type EnrichmentRunRow, type ReviewStatus } from "@/lib/leads/repository";
 import { canResendNotification, isStalled } from "@/lib/leads/retry";
 
 export const metadata: Metadata = { title: "Lead" };
@@ -36,6 +37,13 @@ const researchLabels: Record<EnrichmentRunRow["person_status"], string> = {
   completed: "done",
   failed: "failed",
   reused: "reused",
+};
+
+const reviewLabels: Record<ReviewStatus, string> = {
+  pending: "Waiting for a decision",
+  approved: "Approved",
+  rejected: "Not a fit",
+  expired: "Expired",
 };
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -83,7 +91,7 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
   const details = await getLeadDetails(supabase, id);
   if (!details) notFound();
 
-  const { signup, runs, events, notifications } = details;
+  const { signup, runs, events, notifications, reviews } = details;
   const parsed = enrichmentSchema.safeParse(signup.enrichment);
   const enrichment = parsed.success ? parsed.data : null;
 
@@ -95,6 +103,10 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
     (event) => event.enrichment_version === signup.enrichment_version && event.enrichment_attempt === signup.enrichment_attempt,
   );
   const notification = notifications.find((item) => item.enrichment_version === signup.enrichment_version);
+  const review = reviews.find(
+    (item) => item.enrichment_version === signup.enrichment_version && item.enrichment_attempt === signup.enrichment_attempt,
+  );
+  const awaitingReview = review?.status === "pending" && signup.classification === "needs_review";
   const usage = enrichmentUsageSchema.safeParse(currentRun?.usage);
   const totals = usage.success
     ? [usage.data.person, usage.data.company, usage.data.qualification].reduce(
@@ -183,6 +195,29 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="grid min-w-0 content-start gap-6">
+          {review && awaitingReview ? (
+            <Section title="Review">
+              <div className="grid gap-3">
+                <p className="text-sm">
+                  The agent didn&apos;t classify this lead on its own. Its run is paused until you decide, or until{" "}
+                  {formatDateTime(review.expires_at)}.
+                </p>
+                {enrichment?.qualification && enrichment.qualification.classificationReasons.length > 0 ? (
+                  <ul className="grid gap-1 text-sm text-muted-foreground">
+                    {enrichment.qualification.classificationReasons.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                <ReviewControls
+                  signupId={signup.id}
+                  version={signup.enrichment_version}
+                  attempt={signup.enrichment_attempt}
+                />
+              </div>
+            </Section>
+          ) : null}
+
           {enrichment?.qualification ? <QualificationSection qualification={enrichment.qualification} /> : null}
 
           {enrichment?.person ? (
@@ -298,6 +333,14 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
                   ) : null}
                 </>
               ) : null}
+              {review ? (
+                <Row label="Review">
+                  {reviewLabels[review.status]}
+                  {review.decided_at ? (
+                    <span className="text-muted-foreground"> · {formatDateTime(review.decided_at)}</span>
+                  ) : null}
+                </Row>
+              ) : null}
               {enrichment ? <Row label="Model">{enrichment.model}</Row> : null}
               {totals && totals.inputTokens + totals.outputTokens > 0 ? (
                 <Row label="Tokens">
@@ -334,7 +377,9 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
               </>
             ) : (
               <p className="text-sm text-muted-foreground">
-                {status === "completed" || status === "partial"
+                {awaitingReview
+                  ? "Decided once someone reviews this lead."
+                  : status === "completed" || status === "partial"
                   ? "Not sent. Only hot leads with a complete enrichment and enough evidence trigger an alert."
                   : status === "failed"
                     ? "Not sent. The enrichment failed."

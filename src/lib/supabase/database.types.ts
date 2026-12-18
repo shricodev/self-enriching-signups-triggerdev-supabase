@@ -134,6 +134,59 @@ export type Database = {
           },
         ]
       }
+      lead_reviews: {
+        Row: {
+          created_at: string
+          decided_at: string | null
+          decided_by: string | null
+          enrichment_attempt: number
+          enrichment_version: number
+          expires_at: string
+          id: string
+          signup_id: string
+          status: Database["public"]["Enums"]["review_status"]
+          trigger_run_id: string
+          updated_at: string
+          wait_token_id: string
+        }
+        Insert: {
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          enrichment_attempt: number
+          enrichment_version: number
+          expires_at: string
+          id?: string
+          signup_id: string
+          status?: Database["public"]["Enums"]["review_status"]
+          trigger_run_id: string
+          updated_at?: string
+          wait_token_id: string
+        }
+        Update: {
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          enrichment_attempt?: number
+          enrichment_version?: number
+          expires_at?: string
+          id?: string
+          signup_id?: string
+          status?: Database["public"]["Enums"]["review_status"]
+          trigger_run_id?: string
+          updated_at?: string
+          wait_token_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lead_reviews_signup_id_fkey"
+            columns: ["signup_id"]
+            isOneToOne: false
+            referencedRelation: "signups"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       sales_notifications: {
         Row: {
           attempts: number
@@ -307,6 +360,16 @@ export type Database = {
         }
         Returns: Json
       }
+      decide_lead_review: {
+        Args: {
+          p_attempt: number
+          p_decision: Database["public"]["Enums"]["review_status"]
+          p_signup_id: string
+          p_user_id: string
+          p_version: number
+        }
+        Returns: Json
+      }
       fail_enrichment: {
         Args: {
           p_attempt: number
@@ -327,6 +390,17 @@ export type Database = {
         }[]
       }
       is_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
+      open_lead_review: {
+        Args: {
+          p_attempt: number
+          p_expires_at: string
+          p_run_id: string
+          p_signup_id: string
+          p_version: number
+          p_wait_token_id: string
+        }
+        Returns: Json
+      }
       request_enrichment_retry: {
         Args: {
           p_expected_attempt: number
@@ -356,6 +430,7 @@ export type Database = {
       notification_status: "pending" | "sending" | "sent" | "failed" | "skipped"
       research_confidence: "high" | "medium" | "low"
       research_status: "pending" | "completed" | "failed" | "reused"
+      review_status: "pending" | "approved" | "rejected" | "expired"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -502,6 +577,7 @@ export const Constants = {
       notification_status: ["pending", "sending", "sent", "failed", "skipped"],
       research_confidence: ["high", "medium", "low"],
       research_status: ["pending", "completed", "failed", "reused"],
+      review_status: ["pending", "approved", "rejected", "expired"],
     },
   },
 } as const

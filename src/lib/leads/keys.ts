@@ -18,4 +18,13 @@ export const researchKey = (kind: "person" | "company", { signupId, version, att
 export const notificationKey = ({ signupId, version, attempt }: Attempt) =>
   `notify-sales:${signupId}:v${version}:a${attempt}`;
 
+// A needs_review result is handed to a person once per attempt.
+export const reviewKey = ({ signupId, version, attempt }: Attempt) =>
+  `review-lead:${signupId}:v${version}:a${attempt}`;
+
+// The wait token a review is paused on. A retried review-lead run asks for
+// this key again and gets the same token back, not a second one.
+export const reviewTokenKey = ({ signupId, version, attempt }: Attempt) =>
+  `review:${signupId}:v${version}:a${attempt}`;
+
 export const signupTag = (signupId: string) => `signup:${signupId}`;

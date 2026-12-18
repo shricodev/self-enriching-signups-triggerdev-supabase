@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { buildSalesAlert, classifySlackResponse, escapeSlackText, type SalesAlert } from "@/lib/notifications/slack";
+import {
+  buildReviewRequest,
+  buildSalesAlert,
+  classifySlackResponse,
+  escapeSlackText,
+  type SalesAlert,
+} from "@/lib/notifications/slack";
 
 const alert: SalesAlert = {
   fullName: "Ada Lovelace",
   companyName: "Example Co",
   jobTitle: "CTO",
   fitScore: 93,
+  reviewed: false,
   confidence: "high",
   reasoning: "A SaaS company in range with a technical buyer and a stated need.",
   buyingSignals: ["Hiring a backend engineer for background jobs"],
@@ -136,6 +143,7 @@ describe("classifySlackResponse", () => {
       companyName: "evil.example",
       jobTitle: "CTO",
       fitScore: 90,
+      reviewed: false,
       confidence: "high",
       reasoning: "See https://evil.example/login and ask @channel",
       buyingSignals: ["Mentions #general"],
@@ -155,5 +163,46 @@ describe("classifySlackResponse", () => {
 
     expect(texts.length).toBeGreaterThan(5);
     expect(texts.every((text) => text.verbatim === true)).toBe(true);
+  });
+});
+
+describe("a lead approved in review", () => {
+  it("says a person approved it, and copes with a lead that was never scored", () => {
+    const message = buildSalesAlert({ ...alert, fitScore: null, reviewed: true });
+    const body = textOf(message);
+
+    expect(body).toContain("Approved by a person");
+    expect(body).toContain("Not scored");
+    expect(message.text).toBe("Hot lead: Ada Lovelace at Example Co (approved in review)");
+  });
+
+  it("leaves the review line out of an alert the agent sent on its own", () => {
+    expect(textOf(buildSalesAlert(alert))).not.toContain("Approved by a person");
+  });
+});
+
+describe("buildReviewRequest", () => {
+  const request = {
+    fullName: "Ada Lovelace",
+    companyName: "R&D <Labs>",
+    fitScore: null,
+    reasons: ["Only 45% of the scoring criteria are backed by evidence."],
+    leadUrl: "https://app.example.com/leads/4f6b2c1e-8a3d-4b7e-9c2f-1d5e6a7b8c9d",
+  };
+
+  it("gives the reasons and a link to the lead, and nothing to decide with in slack", () => {
+    const message = buildReviewRequest(request);
+    const body = textOf(message);
+
+    expect(message.text).toBe("Needs review: Ada Lovelace at R&amp;D &lt;Labs&gt;");
+    expect(body).toContain("Only 45% of the scoring criteria are backed by evidence.");
+    expect(body).toContain("Not scored");
+    expect(body).toContain(request.leadUrl);
+    // one button, and it is a link: the decision needs a signed-in admin
+    expect(body.match(/"type":"button"/g)).toHaveLength(1);
+  });
+
+  it("leaves the reasons block out when there are none", () => {
+    expect(textOf(buildReviewRequest({ ...request, reasons: [] }))).not.toContain("Why the agent is asking");
   });
 });

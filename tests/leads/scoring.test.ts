@@ -199,4 +199,10 @@ describe("shouldNotifySales", () => {
     expect(shouldNotifySales({ classification: "needs_review", status: "completed" })).toBe(false);
     expect(shouldNotifySales({ classification: "cold", status: "completed" })).toBe(false);
   });
+
+  it("notifies for a lead a person approved, whatever the agent called it", () => {
+    expect(shouldNotifySales({ classification: "needs_review", status: "completed", approvedInReview: true })).toBe(true);
+    // partial results are never reviewed, so an approval can't apply to one
+    expect(shouldNotifySales({ classification: "needs_review", status: "partial", approvedInReview: true })).toBe(false);
+  });
 });

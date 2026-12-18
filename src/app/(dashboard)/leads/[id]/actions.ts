@@ -1,14 +1,16 @@
 "use server";
 
-import { runs } from "@trigger.dev/sdk";
+import { runs, wait } from "@trigger.dev/sdk";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/auth";
 import {
+  decideLeadReview,
   getSalesNotification,
   getSignup,
   releaseSalesNotification,
   requestEnrichmentRetry,
+  type ReviewDecision,
 } from "@/lib/leads/repository";
 import {
   resendNotification,
@@ -18,6 +20,7 @@ import {
   type RetryOutcome,
   type RunState,
 } from "@/lib/leads/retry";
+import { decideReview, type ReviewOutcome } from "@/lib/leads/review";
 import { triggerEnrichment, triggerSalesNotification } from "@/lib/leads/trigger-enrichment";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -108,5 +111,46 @@ export async function resendLeadNotification(signupId: string): Promise<ResendAc
   );
 
   revalidatePath(`/leads/${parsed.data}`);
+  return result;
+}
+
+const reviewInputSchema = z.object({
+  signupId: z.uuid(),
+  // the attempt the reviewer was looking at
+  version: z.number().int().min(1),
+  attempt: z.number().int().min(1),
+  decision: z.enum(["approved", "rejected"]),
+});
+
+export type ReviewActionResult = ReviewOutcome | { ok: false; reason: "unauthorized" | "invalid" };
+
+// A person's answer for a lead the agent asked about. The decision is saved
+// first; completing the wait token only wakes the review-lead run, which reads
+// the decision from the database.
+export async function submitLeadReview(input: {
+  signupId: string;
+  version: number;
+  attempt: number;
+  decision: ReviewDecision;
+}): Promise<ReviewActionResult> {
+  const session = await getAdminSession();
+  if (session.status !== "admin") return { ok: false, reason: "unauthorized" };
+
+  const parsed = reviewInputSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, reason: "invalid" };
+
+  const { signupId, version, attempt, decision } = parsed.data;
+  const db = createAdminClient();
+  const result = await decideReview(
+    {
+      decide: (ref, choice, userId) => decideLeadReview(db, ref, choice, userId),
+      completeToken: async (waitTokenId, choice) => {
+        await wait.completeToken<{ decision: ReviewDecision }>(waitTokenId, { decision: choice });
+      },
+    },
+    { ref: { signupId, version, attempt }, decision, userId: session.userId },
+  );
+
+  revalidatePath(`/leads/${signupId}`);
   return result;
 }

@@ -8,7 +8,10 @@ export type SalesAlert = {
   companyName: string;
   // only passed when the research verified it
   jobTitle: string | null;
-  fitScore: number;
+  // null when the evidence was too thin to score and a person approved the lead anyway
+  fitScore: number | null;
+  // true when the agent asked for a review and a person approved the lead
+  reviewed: boolean;
   confidence: Confidence;
   reasoning: string;
   buyingSignals: string[];
@@ -58,8 +61,9 @@ export function buildSalesAlert(alert: SalesAlert) {
         mrkdwn(`*Name*\n${name}`),
         mrkdwn(`*Company*\n${company}`),
         mrkdwn(`*Role*\n${role}`),
-        mrkdwn(`*Fit score*\n${alert.fitScore} / 100`),
+        mrkdwn(`*Fit score*\n${alert.fitScore === null ? "Not scored" : `${alert.fitScore} / 100`}`),
         mrkdwn(`*Research confidence*\n${confidenceLabel[alert.confidence]}`),
+        ...(alert.reviewed ? [mrkdwn("*Reviewed*\nApproved by a person")] : []),
       ],
     },
     {
@@ -94,7 +98,62 @@ export function buildSalesAlert(alert: SalesAlert) {
 
   return {
     // shown in notifications and read by screen readers
-    text: `Hot lead: ${name} at ${company} (fit score ${alert.fitScore})`,
+    text: `Hot lead: ${name} at ${company} (${alert.fitScore === null ? "approved in review" : `fit score ${alert.fitScore}`})`,
+    blocks,
+  };
+}
+
+export type ReviewRequest = {
+  fullName: string;
+  companyName: string;
+  fitScore: number | null;
+  // why the agent didn't classify the lead itself
+  reasons: string[];
+  leadUrl: string;
+};
+
+// Sent when the agent finishes on needs_review. It only points at the lead
+// page: the decision is made there, by a signed-in admin.
+export function buildReviewRequest(request: ReviewRequest) {
+  const name = clean(request.fullName, 80);
+  const company = clean(request.companyName, 80);
+  const reasons = request.reasons.slice(0, 5).map((reason) => `• ${clean(reason, 240)}`);
+
+  const blocks: Record<string, unknown>[] = [
+    {
+      type: "header",
+      text: { type: "plain_text", text: plain(`Needs review: ${request.fullName} at ${request.companyName}`, 150), emoji: false },
+    },
+    {
+      type: "section",
+      fields: [
+        mrkdwn(`*Name*\n${name}`),
+        mrkdwn(`*Company*\n${company}`),
+        mrkdwn(`*Fit score*\n${request.fitScore === null ? "Not scored" : `${request.fitScore} / 100`}`),
+      ],
+    },
+  ];
+
+  if (reasons.length > 0) {
+    blocks.push({
+      type: "section",
+      text: mrkdwn(`*Why the agent is asking*\n${reasons.join("\n")}`),
+    });
+  }
+
+  blocks.push({
+    type: "actions",
+    elements: [
+      {
+        type: "button",
+        text: { type: "plain_text", text: "Review lead", emoji: false },
+        url: request.leadUrl,
+      },
+    ],
+  });
+
+  return {
+    text: `Needs review: ${name} at ${company}`,
     blocks,
   };
 }

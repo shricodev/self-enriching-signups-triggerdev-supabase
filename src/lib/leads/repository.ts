@@ -13,8 +13,10 @@ export type SignupRow = Tables<"signups">;
 export type EnrichmentRunRow = Tables<"enrichment_runs">;
 type EnrichmentEventRow = Tables<"enrichment_events">;
 export type SalesNotificationRow = Tables<"sales_notifications">;
+export type LeadReviewRow = Tables<"lead_reviews">;
 export type EnrichmentStatus = Enums<"enrichment_status">;
 export type NotificationStatus = Enums<"notification_status">;
+export type ReviewStatus = Enums<"review_status">;
 
 export type AttemptRef = { signupId: string; version: number; attempt: number };
 
@@ -287,6 +289,73 @@ export async function releaseSalesNotification(
   });
 }
 
+export type ReviewOpening =
+  // created is false when the same run opens it again after a retry
+  | { outcome: "opened"; created: boolean; review: LeadReviewRow }
+  | { outcome: "in_progress" }
+  | { outcome: "unavailable"; status: ReviewStatus }
+  | { outcome: "stale" }
+  | { outcome: "not_found" };
+
+export async function openLeadReview(db: Db, ref: AttemptRef, runId: string, waitTokenId: string, expiresAt: Date) {
+  const { data, error } = await db.rpc("open_lead_review", {
+    p_signup_id: ref.signupId,
+    p_version: ref.version,
+    p_attempt: ref.attempt,
+    p_run_id: runId,
+    p_wait_token_id: waitTokenId,
+    p_expires_at: expiresAt.toISOString(),
+  });
+  check("open_lead_review", error);
+  return parseOutcome<ReviewOpening>("open_lead_review", data);
+}
+
+export type ReviewDecision = "approved" | "rejected";
+
+export type ReviewDecisionResult =
+  | { outcome: "decided"; status: ReviewDecision; wait_token_id: string }
+  | { outcome: "unavailable"; status: ReviewStatus }
+  // the lead was re-enriched after the reviewer loaded the page
+  | { outcome: "stale" }
+  | { outcome: "not_found" };
+
+// Saves the decision and applies it to the lead in one transaction.
+export async function decideLeadReview(db: Db, ref: AttemptRef, decision: ReviewDecision, userId: string) {
+  const { data, error } = await db.rpc("decide_lead_review", {
+    p_signup_id: ref.signupId,
+    p_version: ref.version,
+    p_attempt: ref.attempt,
+    p_decision: decision,
+    p_user_id: userId,
+  });
+  check("decide_lead_review", error);
+  return parseOutcome<ReviewDecisionResult>("decide_lead_review", data);
+}
+
+const reviewFilter = (ref: AttemptRef) => ({
+  signup_id: ref.signupId,
+  enrichment_version: ref.version,
+  enrichment_attempt: ref.attempt,
+});
+
+export async function getLeadReview(db: Db, ref: AttemptRef): Promise<LeadReviewRow | null> {
+  const { data, error } = await db.from("lead_reviews").select("*").match(reviewFilter(ref)).maybeSingle();
+  check("get lead review", error);
+  return data;
+}
+
+// Only the run waiting on the review can expire it, and only while nobody has
+// decided. Returns whether it changed anything.
+export async function expireLeadReview(db: Db, ref: AttemptRef, runId: string): Promise<boolean> {
+  const { data, error } = await db
+    .from("lead_reviews")
+    .update({ status: "expired" })
+    .match({ ...reviewFilter(ref), trigger_run_id: runId, status: "pending" })
+    .select("id");
+  check("expire lead review", error);
+  return (data?.length ?? 0) > 0;
+}
+
 // Dashboard reads. The enrichment JSONB is left out of the list on purpose: it
 // is large, and the table doesn't show any of it.
 const leadListColumns =
@@ -346,13 +415,14 @@ export type LeadDetails = {
   runs: EnrichmentRunRow[];
   events: EnrichmentEventRow[];
   notifications: SalesNotificationRow[];
+  reviews: LeadReviewRow[];
 };
 
 export async function getLeadDetails(db: Db, signupId: string): Promise<LeadDetails | null> {
   const signup = await getSignup(db, signupId);
   if (!signup) return null;
 
-  const [runs, events, notifications] = await Promise.all([
+  const [runs, events, notifications, reviews] = await Promise.all([
     db
       .from("enrichment_runs")
       .select("*")
@@ -365,15 +435,18 @@ export async function getLeadDetails(db: Db, signupId: string): Promise<LeadDeta
       .select("*")
       .eq("signup_id", signupId)
       .order("enrichment_version", { ascending: false }),
+    db.from("lead_reviews").select("*").eq("signup_id", signupId),
   ]);
   check("list enrichment runs", runs.error);
   check("list enrichment events", events.error);
   check("list notifications", notifications.error);
+  check("list reviews", reviews.error);
 
   return {
     signup,
     runs: runs.data ?? [],
     events: events.data ?? [],
     notifications: notifications.data ?? [],
+    reviews: reviews.data ?? [],
   };
 }

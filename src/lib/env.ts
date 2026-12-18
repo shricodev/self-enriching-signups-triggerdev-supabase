@@ -82,6 +82,15 @@ export function getNotificationEnv() {
   return parse(notificationSchema, process.env, "notification");
 }
 
+const reviewSchema = z.object({
+  // how long a needs_review lead waits for a person before the review expires
+  REVIEW_TTL_HOURS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(720).default(72)),
+});
+
+export function getReviewEnv() {
+  return parse(reviewSchema, process.env, "review");
+}
+
 // Base URL of the Trigger.dev dashboard, for run links. Only needs changing
 // when self-hosting.
 export function getTriggerDashboardUrl() {

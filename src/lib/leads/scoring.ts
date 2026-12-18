@@ -134,10 +134,13 @@ export function classifyLead(input: ClassificationInput): ClassificationResult {
   return { classification: "cold", reasons: [`Score of ${score} is below ${thresholds.warm}.`] };
 }
 
-// Sales only hear about hot leads whose enrichment finished in full.
+// Sales only hear about hot leads whose enrichment finished in full, and about
+// leads a person approved after the agent asked for a review.
 export function shouldNotifySales(lead: {
   classification: Classification;
   status: "pending" | "processing" | "completed" | "partial" | "failed";
+  approvedInReview?: boolean;
 }): boolean {
-  return lead.classification === "hot" && lead.status === "completed";
+  if (lead.status !== "completed") return false;
+  return lead.approvedInReview === true || lead.classification === "hot";
 }

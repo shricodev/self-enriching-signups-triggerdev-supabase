@@ -1,6 +1,6 @@
 # trigger.dev <> supabase
 
-Self-enriching signups. A new row in a Supabase table starts a Trigger.dev workflow that researches the person and their company on the web, scores how well they fit an ideal customer profile, writes the result back to the row, and alerts sales in Slack about hot leads.
+Self-enriching signups. A new row in a Supabase table starts an agent on Trigger.dev that researches the person and their company on the web, scores how well they fit an ideal customer profile, writes the result back to the row, and alerts sales in Slack about hot leads. When the agent can't tell, it asks a person and waits for the answer.
 
 The point of the project is Trigger.dev's [native Supabase webhook integration](https://trigger.dev/docs/webhooks/providers/supabase): the database insert itself starts the workflow. There is no API route, Edge Function or queue in between.
 
@@ -21,6 +21,9 @@ flowchart TD
     score -->|guarded update| signups
     signups -->|Supabase Realtime| dashboard[Leads dashboard]
     score -->|hot leads only| notify[notify-sales]
+    score -->|needs review| review[review-lead]
+    review -->|pauses on a wait token| decision{Admin decides on the lead page}
+    decision -->|approved| notify
     notify --> slack[Slack Incoming Webhook]
 ```
 
@@ -32,6 +35,7 @@ flowchart TD
 6. Claude scores four criteria from the findings. The overall score, research confidence and classification are calculated in TypeScript.
 7. The result is written back through a SQL function that only succeeds if this run still owns the attempt.
 8. Hot leads get a row in `sales_notifications`, and `notify-sales` posts to Slack.
+9. A fully enriched lead that ends as `needs_review` goes to `review-lead`. It tells Slack, creates a wait token and pauses. The run uses no compute while it waits. When an admin clicks "Send to sales" or "Not a fit" on the lead page, the decision is saved, the token is completed and the run resumes. An approval makes the lead hot and sends the alert.
 
 ### Why the form doesn't call Trigger.dev
 
@@ -46,6 +50,7 @@ Because then only signups that came through the form would be enriched. With the
 | `research-person` | Finds and validates the person's professional identity. No database access. | 3 for rate limits, timeouts and 5xx. None for bad keys, exhausted credits or refusals. |
 | `research-company` | Researches the company. Same shape, its own retry budget. | same |
 | `notify-sales` | Claims the notification row, posts to Slack, records the outcome. | 4 for 429, 5xx and network errors |
+| `review-lead` | Opens a review for a `needs_review` lead and waits on a token for a person's decision, up to `REVIEW_TTL_HOURS`. | 3 |
 
 ### Research limits
 
@@ -84,6 +89,7 @@ The signups belong to Larkspur AI, a company made up for this example that sells
 - `warm` is 50 up to the threshold, `cold` is below 50.
 - The model also reports contradictions between findings and marks each as material or not. A material one (the form names one employer and the profile shows another) makes the lead `needs_review` at any score. The others are listed on the lead page as worth checking.
 - The four criterion scores come from the model, so re-evaluating the same research can move the total by a few points.
+- `needs_review` is not a dead end. The lead waits for a person, and their decision turns it into `hot` (with a Slack alert) or `cold`. The agent's own verdict and its reasons stay in the stored result. A partial result is not reviewed; retry the research that failed instead.
 
 ## Stack
 
@@ -127,6 +133,7 @@ Next.js and `trigger dev` both read `.env.local` on your machine. Deployed tasks
 | `EXA_API_KEY` | | yes | |
 | `SLACK_WEBHOOK_URL` | | yes | Optional. Without it alerts are recorded as `skipped`. |
 | `HOT_LEAD_THRESHOLD` | | yes | Optional. Defaults to 80. |
+| `REVIEW_TTL_HOURS` | | yes | Optional. Defaults to 72. How long a `needs_review` lead waits for a person. |
 | `TRIGGER_DASHBOARD_URL` | | yes | Optional. Only for self-hosted Trigger.dev, for run links. |
 
 Each part of the app validates only the variables it needs, so the Next.js app starts without an Exa key and the tasks run without the publishable key.
@@ -141,7 +148,7 @@ pnpm supabase link --project-ref <your-project-ref>
 pnpm db:push
 ```
 
-This creates `signups`, `enrichment_runs`, `enrichment_events` and `sales_notifications`, turns on row level security for all of them, adds `signups` and `enrichment_events` to the Realtime publication, and creates the functions that guard every state change. `pnpm db:types` regenerates `src/lib/supabase/database.types.ts` if you change the schema.
+This creates `signups`, `enrichment_runs`, `enrichment_events`, `sales_notifications` and `lead_reviews`, turns on row level security for all of them, adds `signups` and `enrichment_events` to the Realtime publication, and creates the functions that guard every state change. `pnpm db:types` regenerates `src/lib/supabase/database.types.ts` if you change the schema.
 
 **Auth.** The dashboard uses email and password. In the Supabase dashboard:
 
@@ -232,8 +239,9 @@ pnpm build
 4. Keep `/dashboard` open: the row moves from Pending to Enriching to Completed on its own.
 5. Open the lead to see findings with their sources, the score breakdown, the activity timeline and a link to the run.
 6. If the lead is hot and Slack is configured, the alert arrives in your channel.
-7. Insert a row directly in the Table Editor (`full_name`, `email`, `company_name`, `use_case`; leave the rest at their defaults). The same workflow runs without the Next.js app being involved.
-8. Replay the first delivery from the Trigger.dev Webhooks page. `enrich-signup` is not run again: the idempotency key returns the existing run, and if the key has expired the claim in Postgres answers `already_done`.
+7. If the lead needs review, Slack gets a "Needs review" message and the lead page shows a Review panel. In Trigger.dev the `review-lead` run is waiting on its token. Click "Send to sales": the run resumes and the hot-lead alert follows.
+8. Insert a row directly in the Table Editor (`full_name`, `email`, `company_name`, `use_case`; leave the rest at their defaults). The same workflow runs without the Next.js app being involved.
+9. Replay the first delivery from the Trigger.dev Webhooks page. `enrich-signup` is not run again: the idempotency key returns the existing run, and if the key has expired the claim in Postgres answers `already_done`.
 
 ## Replays, retries and stale runs
 
@@ -243,6 +251,7 @@ pnpm build
 - **Partial results.** If one research branch fails, the other is stored and the lead is marked `partial`. A partial lead is never classified as hot.
 - **Manual retry.** "Retry failed research" starts the next attempt of the same version and reuses the research that succeeded. "Re-run from scratch" starts a new version. Both are server actions that check the admin allowlist, and the database refuses a retry that was decided on an attempt that has since been replaced.
 - **Stuck rows.** A run cancelled while its code is executing marks its lead Failed through the task's `onCancel` hook. A run that crashes, or is cancelled while it is suspended waiting on the research tasks, gets no hook and cannot update its row, so the lead keeps saying Enriching. When you restart a lead that still says Enriching, the app asks Trigger.dev for the run's real status; if the run is still active you are asked before it is cancelled. Research results are stored when both branches have returned, so a run cancelled while it waits loses what its research tasks had found, and the new attempt runs both again.
+- **Reviews.** One review per attempt. The decision and what it does to the lead (the new classification, the queued alert) are one SQL function, `decide_lead_review`, so a decision can't be half applied, and a second click finds nothing left to decide. The wait token only wakes the run; the run reads the decision from the database. If the token can't be completed, the decision is still saved and the run acts on it when the token times out. A review nobody answers expires and the lead stays `needs_review`.
 - **Slack alerts.** One row per signup, version and channel, claimed by a single run before anything is sent. Once Slack has accepted a message the run never fails, even if recording that fails, because a failed run would be retried and post again. An alert that is queued, failed or stuck can be sent again from the lead page without repeating any research.
 
 ## Project structure
@@ -260,13 +269,14 @@ src/
   lib/
     ai/                     model client, prompts, schemas, agent loop, tools
     exa/client.ts
-    leads/                  scoring, qualification, evidence, identity, repository, retry
+    leads/                  scoring, qualification, evidence, identity, repository, retry, review
     notifications/slack.ts
     supabase/               browser, server and admin clients, generated types
     env.ts
   trigger/                  supabase.ts (endpoint + subscriber), enrich-signup,
-                            research-person, research-company, notify-sales
-supabase/migrations/        schema, access control, state functions
+                            research-person, research-company, notify-sales,
+                            review-lead
+supabase/migrations/        schema, access control, state functions, reviews
 tests/
 ```
 

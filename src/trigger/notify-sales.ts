@@ -2,7 +2,13 @@ import { AbortTaskRunError, logger, schemaTask, wait } from "@trigger.dev/sdk";
 import { z } from "zod";
 import { enrichmentSchema } from "@/lib/ai/schemas";
 import { getNotificationEnv } from "@/lib/env";
-import { claimSalesNotification, getSignup, recordEvent, settleSalesNotification } from "@/lib/leads/repository";
+import {
+  claimSalesNotification,
+  getLeadReview,
+  getSignup,
+  recordEvent,
+  settleSalesNotification,
+} from "@/lib/leads/repository";
 import { shouldNotifySales } from "@/lib/leads/scoring";
 import { buildSalesAlert, sendSlackMessage } from "@/lib/notifications/slack";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -57,12 +63,19 @@ export const notifySales = schemaTask({
     // the lead may have been re-enriched since this was queued
     const enrichment = enrichmentSchema.safeParse(signup.enrichment);
     const qualification = enrichment.success ? enrichment.data.qualification : null;
+    // the agent's own verdict stays in the stored result; a person's approval is on the review
+    const review = await getLeadReview(db, { signupId, version, attempt: signup.enrichment_attempt });
+    const approvedInReview = review?.status === "approved";
     if (
       !enrichment.success ||
       !qualification ||
-      qualification.score === null ||
+      (qualification.score === null && !approvedInReview) ||
       signup.enrichment_version !== version ||
-      !shouldNotifySales({ classification: qualification.classification, status: signup.enrichment_status })
+      !shouldNotifySales({
+        classification: qualification.classification,
+        status: signup.enrichment_status,
+        approvedInReview,
+      })
     ) {
       return skip("lead no longer qualifies for a sales alert");
     }
@@ -77,6 +90,7 @@ export const notifySales = schemaTask({
       // only a title a source states outright is presented to sales as the person's role
       jobTitle: jobTitle?.basis === "verified" ? jobTitle.value : null,
       fitScore: qualification.score,
+      reviewed: approvedInReview,
       confidence: qualification.confidence,
       reasoning: qualification.reasoning,
       buyingSignals: qualification.buyingSignals.map((signal) =>
