@@ -123,6 +123,7 @@ Next.js and `trigger dev` both read `.env.local` on your machine. Deployed tasks
 | `TRIGGER_PROJECT_REF` | | | Read by `trigger.config.ts` |
 | `ANTHROPIC_API_KEY` | | yes | |
 | `ANTHROPIC_MODEL` | | yes | Optional. Defaults to `claude-opus-5-5`. |
+| `AI_TRACE_CONTENT` | | yes | Optional. Defaults to `false`. `true` records prompts and model outputs on the run trace. |
 | `EXA_API_KEY` | | yes | |
 | `SLACK_WEBHOOK_URL` | | yes | Optional. Without it alerts are recorded as `skipped`. |
 | `HOT_LEAD_THRESHOLD` | | yes | Optional. Defaults to 80. |

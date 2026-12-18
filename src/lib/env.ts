@@ -48,6 +48,9 @@ export function getDatabaseEnv() {
 const aiSchema = z.object({
   ANTHROPIC_API_KEY: required,
   ANTHROPIC_MODEL: z.preprocess(emptyToUndefined, z.string().trim().default("claude-opus-5-5")),
+  // prompts and model outputs on the run trace. Off unless asked for: they
+  // contain the signup's name and company.
+  AI_TRACE_CONTENT: z.preprocess(emptyToUndefined, z.stringbool().default(false)),
 });
 
 // research-person, research-company and the qualification step in enrich-signup

@@ -21,6 +21,7 @@ export async function evaluateFit(input: {
     instructions: qualificationInstructions(),
     prompt: qualificationPrompt(input),
     schema: qualificationExtractionSchema,
+    functionId: "evaluate-fit",
   });
   return { extraction: output, usage, modelId };
 }

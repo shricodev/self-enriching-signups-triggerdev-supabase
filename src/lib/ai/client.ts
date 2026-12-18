@@ -1,11 +1,26 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
-import { APICallError, NoObjectGeneratedError, NoOutputGeneratedError } from "ai";
+import { OpenTelemetry } from "@ai-sdk/otel";
+import { APICallError, NoObjectGeneratedError, NoOutputGeneratedError, registerTelemetry } from "ai";
 import { getAiEnv } from "@/lib/env";
 
 export function getModel() {
   const env = getAiEnv();
   const anthropic = createAnthropic({ apiKey: env.ANTHROPIC_API_KEY });
   return { model: anthropic(env.ANTHROPIC_MODEL), modelId: env.ANTHROPIC_MODEL };
+}
+
+let telemetryRegistered = false;
+
+// Makes every model and tool call a span in the run's trace on Trigger.dev.
+// Prompts and outputs contain the signup's name and company, so their content
+// is only recorded when AI_TRACE_CONTENT is on.
+export function getTelemetry(functionId: string) {
+  if (!telemetryRegistered) {
+    registerTelemetry(new OpenTelemetry());
+    telemetryRegistered = true;
+  }
+  const recordContent = getAiEnv().AI_TRACE_CONTENT;
+  return { isEnabled: true, functionId, recordInputs: recordContent, recordOutputs: recordContent };
 }
 
 // Thrown for failures that another attempt cannot fix. The tasks turn it into

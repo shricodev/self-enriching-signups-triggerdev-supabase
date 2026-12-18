@@ -1,6 +1,6 @@
 import { generateText, isStepCount, Output, type LanguageModel, type ToolSet } from "ai";
 import type { z } from "zod";
-import { assertNotRefused, toModelError } from "@/lib/ai/client";
+import { assertNotRefused, getTelemetry, toModelError } from "@/lib/ai/client";
 
 // Research runs as two model calls instead of one.
 //
@@ -46,6 +46,7 @@ export async function gatherSources(options: {
       // the model chooses when to search; current Claude models reject a forced tool choice anyway
       toolChoice: "auto",
       stopWhen: isStepCount(options.maxSteps),
+      telemetry: getTelemetry("gather-sources"),
       onStepEnd: (step) =>
         options.onStep?.({
           stepNumber: step.stepNumber,
@@ -66,6 +67,8 @@ export async function extractFindings<T extends z.ZodType>(options: {
   instructions: string;
   prompt: string;
   schema: T;
+  // names the call in the trace
+  functionId?: string;
 }): Promise<{ output: z.infer<T>; usage: ModelUsage }> {
   try {
     const result = await generateText({
@@ -73,6 +76,7 @@ export async function extractFindings<T extends z.ZodType>(options: {
       instructions: options.instructions,
       prompt: options.prompt,
       output: Output.object({ schema: options.schema }),
+      telemetry: getTelemetry(options.functionId ?? "extract-findings"),
     });
     assertNotRefused(result.finishReason, result.rawFinishReason);
     return { output: result.output as z.infer<T>, usage: toUsage(result.totalUsage, result.steps.length) };
